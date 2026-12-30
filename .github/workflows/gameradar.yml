@@ -1,0 +1,54 @@
+name: GameRadar
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Quét ưu đãi / xem thử / gửi thử kết nối"
+        type: choice
+        options: [scan, dry-run, test-message]
+        default: scan
+permissions:
+  contents: write
+concurrency:
+  group: gameradar-state
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Kiểm thử
+        run: python -m unittest discover -s tests -v
+      - name: GameRadar
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ITAD_API_KEY: ${{ secrets.ITAD_API_KEY }}
+          MODE: ${{ inputs.mode || 'scan' }}
+        run: |
+          case "$MODE" in
+            scan) python -m gameradar ;;
+            dry-run) python -m gameradar --dry-run ;;
+            test-message) python -m gameradar --test-message ;;
+            *) exit 2 ;;
+          esac
+      - name: Lưu state chống gửi trùng kể cả khi một nguồn/kênh lỗi
+        if: always() && (github.event_name == 'schedule' || inputs.mode == 'scan')
+        run: |
+          if [ -n "$(git status --porcelain -- data/state.json)" ]; then
+            git config user.name "GameRadar Bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data/state.json
+            git commit -m "Update GameRadar state"
+            git pull --rebase
+            git push
+          else
+            echo "Không có thay đổi state."
+          fi
