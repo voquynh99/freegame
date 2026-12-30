@@ -1,0 +1,18 @@
+{
+  "country": "VN",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "min_discount": 70,
+  "notify_history_low": true,
+  "notify_free": true,
+  "notify_weekend": true,
+  "notify_sales": true,
+  "stores": ["Steam", "Epic Games Store", "GOG", "Ubisoft Store"],
+  "allow_other_currencies": false,
+  "max_sales_per_run": 8,
+  "max_free_per_run": 20,
+  "itad_deals_per_store": 60,
+  "steam_featured_limit": 12,
+  "steam_weekend_checks": 8,
+  "reminder_hours": 24,
+  "dedup_days": 30
+}
