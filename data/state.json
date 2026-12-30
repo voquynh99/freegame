@@ -1,1 +1,80 @@
-{"version": 1, "sent": {}, "observed": {}, "lookups": {}}
+{
+  "lookups": {},
+  "observed": {
+    "40f304a04eb7dc3aff19b67c56ed1a36": {
+      "currency": "VND",
+      "price": "463500"
+    },
+    "436b1726d2b7e2b0d88aceb2981a361f": {
+      "currency": "VND",
+      "price": "99000"
+    },
+    "66eb1af474427dd49c0f11c3682aa018": {
+      "currency": "VND",
+      "price": "104000"
+    },
+    "7fecaa745f0cb0347ceae77ef30d6f61": {
+      "currency": "VND",
+      "price": "297000"
+    },
+    "98227115c0a2bea3cc7c676c1ea8ea60": {
+      "currency": "VND",
+      "price": "643500"
+    },
+    "9bb80844462625300856bec887a9c086": {
+      "currency": "VND",
+      "price": "643500"
+    },
+    "b1a15c64fb6ddac1c28c4018118fbeb6": {
+      "currency": "VND",
+      "price": "333500"
+    },
+    "d20e229a0f3c5a7ceafd34c3345c3772": {
+      "currency": "VND",
+      "price": "339500"
+    },
+    "dcc1b82472e37796ca470b611dc94889": {
+      "currency": "VND",
+      "price": "341500"
+    },
+    "def1489d77b69b91a5696172c6e96ef2": {
+      "currency": "VND",
+      "price": "158000"
+    },
+    "e02ed23f740a5cb42db76fcafa1adc64": {
+      "currency": "VND",
+      "price": "83000"
+    }
+  },
+  "sent": {
+    "08515d16097cd4c0e6a28fd8ac870041": 1798638591,
+    "08cb70df2f807bb3866f89ae26818d03": 1798638602,
+    "27690b0ed8df8f9f3be135255a9eaaf5": 1798638598,
+    "30f1930b5e2b3aa19edbef85b847d468": 1798638565,
+    "3350fb966e10130f0da9b900962d3e11": 1798638597,
+    "35c438a63048480b9c3ac8e4004b8f89": 1798638606,
+    "3b3a4afac628baa8b7a8dc7f242aa317": 1798638575,
+    "4277e22744437ca17653630f829a014c": 1798638563,
+    "44b79b01af5cd4ab641df67d608f3ef9": 1798638603,
+    "48244a3f4130658c6db56479d16a99ee": 1798638595,
+    "646244de5f5437e421aa9cd63f020a46": 1798638579,
+    "7456b1572cfc08c35350ef71c362b4af": 1798638605,
+    "7c658870944775ebd5ee3a8329ee674c": 1798638588,
+    "7d3616b4683a3809143587b32fa7919b": 1798638582,
+    "7d79b4f5bdc822c22b4245a759abed45": 1798638590,
+    "812fc8b39d666ef36eb88f541afd377f": 1798638584,
+    "8bf5b895963aa16d59788026a2f4ed2b": 1798638562,
+    "8cea94d1c7674cc7c991581c458aa7cd": 1798638589,
+    "93341bfdc5827eb2e0ce57846016da72": 1798638594,
+    "96c5b71fc7df2307836816011c326d3a": 1798638573,
+    "a10b0c3b459bfbcbc392c5a2d263d683": 1798638567,
+    "a7e28cee9cbc62d7c7c827c4e8524270": 1798638601,
+    "b3615cb0937924e755a03d1480b318f6": 1798638586,
+    "c9122f7319327c36e5469a0c0e6d0fbe": 1798638593,
+    "d18d7dde2259a62507a0c772d797476f": 1798638571,
+    "ee2babf70fc454d0c37c602574a0fd9b": 1798638599,
+    "f26d1365b475e0674936fedcfac54cc2": 1798638581,
+    "f4bd1bfda0bd4dac258935a2aac7af0a": 1798638570
+  },
+  "version": 1
+}
