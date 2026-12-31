@@ -11,16 +11,24 @@ import time
 from .core import (load_dotenv, read_json, validate_config, wishlist_match, utcnow,
                    normalize, store_key, key_for)
 from .http import NetworkError
-from .notify import destinations, print_chat_ids, render
+from .notify import Destination, destinations, print_chat_ids, render, render_batch
+from .smart import deal_score, steamdb_url
+from .daily import refresh_shortlist, build_digest, day_key, due, digest_signature
 from .providers import gamerpower, itad_sales, lookup_wishlist, steam_scan
 from .state import State
+from .steam_search import steam_search_scan
+from . import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 
 def merge_offers(offers):
     merged = {}
+    known_ids = {(store_key(o.store), normalize(o.title)): o.appid for o in offers if o.appid}
     for offer in offers:
-        key = (store_key(offer.store), normalize(offer.title), offer.kind, offer.currency)
+        store = store_key(offer.store)
+        name = normalize(offer.title)
+        appid = offer.appid or known_ids.get((store, name))
+        key = (store, f"appid:{appid}" if store == "steam" and appid else name, offer.kind, offer.currency)
         previous = merged.get(key)
         if previous is None:
             merged[key] = offer
@@ -30,7 +38,13 @@ def merge_offers(offers):
             preferred = offer if offer.price < previous.price else previous
         else:
             preferred = max((previous, offer), key=lambda x: (x.is_low, x.source == "IsThereAnyDeal", bool(x.expiry)))
-        merged[key] = replace(preferred, wishlist=offer.wishlist or previous.wishlist, appid=preferred.appid or previous.appid or offer.appid)
+        # Keep review fields and App ID from the Search row even if another
+        # provider has the better price.
+        rating = next((x for x in (preferred, previous, offer) if x.review_percent is not None), preferred)
+        merged[key] = replace(preferred, wishlist=offer.wishlist or previous.wishlist,
+                              appid=preferred.appid or previous.appid or offer.appid,
+                              review_percent=rating.review_percent, review_count=rating.review_count,
+                              aaa=offer.aaa or previous.aaa)
     return list(merged.values())
 
 def collect(cfg, wishlist, state):
@@ -52,18 +66,42 @@ def collect(cfg, wishlist, state):
         except (NetworkError, ValueError, TypeError, AttributeError):
             warnings.append("ITAD gặp lỗi, tiếp tục với Steam/GamerPower.")
     else:
-        warnings.append("Thiếu ITAD_API_KEY: giá đa cửa hàng và lịch sử ITAD không khả dụng.")
+        print("Không dùng ITAD_API_KEY; ưu tiên Steam Search, GamerPower và lịch sử quan sát.")
     if "steam" in {store_key(s) for s in cfg["stores"]}:
         try:
-            steam, w = steam_scan(cfg, wishlist, check_featured=True)
+            broad, w = steam_search_scan(cfg, wishlist, state)
+            offers.extend(broad)
+            warnings.extend(w)
+            # Preserve direct wishlist and Free Weekend checks. Featured is
+            # also a fallback when the public search endpoint changes.
+            steam, w = steam_scan(cfg, wishlist, check_featured=(not broad or cfg.get("notify_weekend", True)))
             warnings.extend(w)
             offers.extend(steam)
         except (NetworkError, ValueError, TypeError, AttributeError):
             warnings.append("Steam không phản hồi.")
     # Đánh dấu wishlist từ tên chính xác hoặc app ID; giữ lại kết quả ITAD đã match.
-    offers = [replace(offer, wishlist=offer.wishlist or wishlist_match(offer, wishlist, cfg["min_discount"]))
+    offers = [replace(offer, wishlist=offer.wishlist or wishlist_match(offer, wishlist, cfg["min_discount"]),
+                      aaa=offer.aaa or (store_key(offer.store) == "steam" and offer.appid in cfg.get("steam_aaa_appids", [])))
               for offer in offers]
     return merge_offers(offers), warnings
+
+def sale_filter(offer, cfg):
+    if store_key(offer.store) != "steam":
+        return not cfg.get("steam_aaa_only", False)
+    if cfg.get("steam_aaa_only") and not (offer.aaa or offer.appid in cfg.get("steam_aaa_appids", [])):
+        return False
+    pct = cfg.get("steam_min_review_percent", 0)
+    count = cfg.get("steam_min_review_count", 0)
+    if pct and (offer.review_percent is None or offer.review_percent < pct):
+        return False
+    if count and (offer.review_count is None or offer.review_count < count):
+        return False
+    return True
+
+def sale_qualifies(offer, cfg):
+    normal = cfg.get("notify_sales") and offer.discount > 0 and offer.discount >= cfg["min_discount"]
+    historical = cfg.get("notify_history_low") and offer.discount > 0 and (offer.is_low or offer.observed_low is not None)
+    return offer.wishlist or ((normal or historical) and sale_filter(offer, cfg))
 
 def select_offers(offers, cfg, state, *, update=True):
     alerts = []
@@ -77,22 +115,40 @@ def select_offers(offers, cfg, state, *, update=True):
         elif offer.kind == "zero" and cfg.get("notify_free"):
             alerts.append(offer)
         elif offer.kind == "sale":
-            old_low = state.observe(offer) if update else None
-            if (offer.low is None and old_low is not None and offer.price is not None
-                    and offer.price > 0 and offer.price <= old_low and offer.discount > 0):
-                # Không gọi đây là giá thấp lịch sử toàn thị trường.
-                offer = replace(offer, note=(offer.note + " Thấp nhất kể từ khi GameRadar theo dõi (không phải lịch sử toàn thị trường).").strip())
-            if offer.wishlist or (cfg.get("notify_sales") and offer.discount > 0 and offer.discount >= cfg["min_discount"]) or (cfg.get("notify_history_low") and offer.discount > 0 and offer.is_low):
+            old_low = state.observe(offer, cfg.get("history_max_changes", 8), update=update)
+            observed_low = state.local_low(offer)
+            if not update and old_low is not None and offer.price is not None and offer.price < old_low:
+                observed_low = offer.price
+            if offer.discount > 0 and observed_low is not None:
+                offer = replace(offer, observed_low=observed_low)
+            if sale_qualifies(offer, cfg):
                 alerts.append(offer)
+    popular = cfg.get("steam_priority_popular", True)
     return sorted(alerts, key=lambda o: (
-        o.kind == "sale", not o.wishlist, not o.is_low, -o.discount, o.title.casefold()
+        o.kind == "sale", not o.wishlist, not (o.is_low or o.observed_low is not None),
+        -(deal_score(o) or 0) if cfg.get("smart_deals", True) and o.kind == "sale" else 0,
+        not (o.aaa and popular),
+        -(o.review_count or 0) if popular else 0,
+        -(o.review_percent or 0) if popular else 0,
+        -o.discount, o.title.casefold()
     ))
 
-def dispatch(alerts, channels, cfg, state, dry_run=False):
-    failures, delivered = 0, 0
+def dispatch(alerts, channels, cfg, state, dry_run=False, failed_channels=None):
+    """Build per-destination plans, cap number of games (not messages),
+    and mark each game only after the corresponding message is confirmed."""
+    failures, delivered, message_count = 0, 0, 0
+    failed_channels = failed_channels if failed_channels is not None else set()
     for channel in channels if not dry_run else [None]:
         sale_count = free_count = 0
+        featured_count = 0
+        seen_in_plan = set()
+        singles, ordinary = [], []
+        if isinstance(channel, Destination):
+            channel.configure(cfg)
         for offer in alerts:
+            kinds = getattr(channel, "kinds", None)
+            if isinstance(kinds, (set, frozenset)) and offer.kind not in kinds:
+                continue
             sale = offer.kind == "sale"
             cap = cfg["max_sales_per_run"] if sale else cfg["max_free_per_run"]
             if (sale_count if sale else free_count) >= cap:
@@ -108,35 +164,106 @@ def dispatch(alerts, channels, cfg, state, dry_run=False):
                 signature = key_for(signature, "reminder")
                 if state.seen(channel.identity, signature, cfg["dedup_days"]):
                     continue
+            if signature in seen_in_plan:
+                continue
+            seen_in_plan.add(signature)
+            item = (offer, signature, reminder)
+            if sale:
+                sale_count += 1
+                strong = offer.wishlist or (cfg.get("smart_deals", True) and (deal_score(offer) or 0) >= cfg.get("smart_high_score",75))
+                if cfg.get("sale_batch_size",1) <= 1 or (strong and featured_count < cfg.get("max_featured_sales_per_run",3)):
+                    singles.append([item])
+                    featured_count += 1
+                else:
+                    ordinary.append(item)
+            else:
+                free_count += 1
+                singles.append([item])
+        batch_size = max(1, min(10, cfg.get("sale_batch_size",1)))
+        messages = singles + [ordinary[i:i+batch_size] for i in range(0,len(ordinary),batch_size)]
+        for group in messages:
             try:
+                items = [x[0] for x in group]
                 if dry_run:
-                    print("\n" + "\n".join(render(offer, cfg["timezone"], reminder)) + "\n" + offer.url)
-                else:
-                    channel.send(offer, cfg["timezone"], reminder)
-                    state.mark(channel.identity, signature)
+                    if len(group) == 1:
+                        offer,_,reminder = group[0]
+                        print("\n" + "\n".join(render(offer,cfg["timezone"],reminder,smart=cfg.get("smart_deals",True))) + "\n" + offer.url)
+                        if cfg.get("steamdb_links",True) and steamdb_url(offer):
+                            print(steamdb_url(offer))
+                    else:
+                        print("\n" + render_batch(items,smart=cfg.get("smart_deals",True)))
+                elif len(group) == 1:
+                    offer,signature,reminder = group[0]
+                    channel.send(offer,cfg["timezone"],reminder)
+                    state.mark(channel.identity,signature)
                     time.sleep(1)
-                if sale:
-                    sale_count += 1
                 else:
-                    free_count += 1
-                delivered += 1
+                    channel.send_batch(items,cfg["timezone"])
+                    state.mark_many(channel.identity,[x[1] for x in group])
+                    time.sleep(1)
+                delivered += len(group)
+                message_count += 1
             except (NetworkError, OSError):
                 failures += 1
-                print(f"⚠️ Gửi {channel.name} thất bại; dừng kênh để tránh spam, sẽ thử ở lần sau.", file=sys.stderr)
+                if channel is not None:
+                    failed_channels.add(channel.identity)
+                print(f"⚠️ Gửi {channel.name if channel else 'preview'} thất bại; dừng kênh, thử lại lượt sau.",file=sys.stderr)
                 break
+    print(f"Anti-Spam: {delivered} game / {message_count} tin nhắn.")
     return delivered, failures
+
+def send_daily(state, all_offers, alerts, channels, cfg, wishlist, dry_run=False, failed_channels=None):
+    """One confirmed digest per local day per sale destination. Dry-run previews
+    regardless of hour and never commits state. No old price is sent unchecked."""
+    if not cfg.get("daily_top_enabled", False):
+        return 0,0
+    current, cache = refresh_shortlist(state,all_offers,alerts,cfg)
+    if not due(cfg) and not dry_run:
+        return 0,0
+    day = day_key(cfg)
+    sig = digest_signature(day)
+    failed_channels = failed_channels or set()
+    eligible = [c for c in channels if "sale" in c.kinds and c.identity not in failed_channels
+                and not state.seen(c.identity,sig,2)]
+    if not dry_run and not eligible:
+        return 0,0
+    top = build_digest(state,current,cache,cfg,wishlist,sale_qualifies,record=not dry_run)
+    if not top:
+        print("Daily Top: chưa có ứng viên Steam VND đã xác minh; thử lại lượt sau.")
+        return 0,0
+    if dry_run:
+        print("\n" + render_batch(top,day=day,smart=cfg.get("smart_deals",True)))
+        return 0,0
+    sent, failures = 0,0
+    for c in eligible:
+        try:
+            if isinstance(c,Destination):
+                c.configure(cfg)
+            c.send_batch(top,cfg["timezone"],day=day)
+            state.mark(c.identity,sig)
+            sent += 1
+            time.sleep(1)
+        except (NetworkError,OSError):
+            failures += 1
+            print(f"⚠️ Daily Top gửi {c.name} lỗi; chưa đánh dấu, thử lại lượt sau.",file=sys.stderr)
+    return sent,failures
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="GameRadar – Steam, Epic, GOG, Ubisoft")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Quét và xem thông báo, không gửi/ghi state")
     mode.add_argument("--test-message", action="store_true", help="Chỉ thử kết nối Telegram và Discord")
+    mode.add_argument("--export-history", type=Path, metavar="CSV", help="Xuất lịch sử giá đã lưu ra CSV, không quét/gửi")
     mode.add_argument("--telegram-chat-id", action="store_true", help="Tìm chat ID sau khi gửi /start")
     parser.add_argument("--config", type=Path, default=ROOT / "config.json")
     parser.add_argument("--wishlist", type=Path, default=ROOT / "wishlist.json")
     parser.add_argument("--state", type=Path, default=ROOT / "data/state.json")
     args = parser.parse_args(argv)
     load_dotenv(ROOT / ".env")
+    if args.export_history:
+        State(args.state).export_history(args.export_history)
+        print("✅ Đã xuất lịch sử giá: " + str(args.export_history))
+        return 0
     if args.telegram_chat_id:
         print_chat_ids()
         return 0
@@ -146,7 +273,7 @@ def main(argv=None):
     if not channels and not args.dry_run:
         print("Chưa cấu hình kênh nhận. Xem README.md hoặc chạy --dry-run.", file=sys.stderr)
         return 2
-    print("GameRadar v0.1.0")
+    print("GameRadar v" + __version__)
     if args.test_message:
         fail = bool(warnings)
         for channel in channels:
@@ -159,15 +286,20 @@ def main(argv=None):
         return int(fail)
     cfg = read_json(args.config)
     wishlist = read_json(args.wishlist)
-    validate_config(cfg, wishlist)
+    cfg = validate_config(cfg, wishlist)
     state = State(args.state)
     offers, source_warnings = collect(cfg, wishlist, state)
     for warning in source_warnings:
         print("⚠️ " + warning, file=sys.stderr)
     alerts = select_offers(offers, cfg, state, update=not args.dry_run)
-    delivered, failures = dispatch(alerts, channels, cfg, state, args.dry_run)
+    failed_channels = set()
+    delivered, failures = dispatch(alerts, channels, cfg, state,args.dry_run,failed_channels=failed_channels)
+    daily_sent,daily_failures = send_daily(state,offers,alerts,channels,cfg,wishlist,args.dry_run,failed_channels)
+    failures += daily_failures
+    if daily_sent:
+        print(f"Daily Top: gửi {daily_sent} bản tổng hợp.")
     if not args.dry_run:
-        state.prune(cfg["dedup_days"])
+        state.prune(cfg["dedup_days"], cfg["history_max_games"])
         state.save()
     print(f"Hoàn tất: {len(offers)} ưu đãi, {len(alerts)} đủ điều kiện, {delivered} {'hiển thị' if args.dry_run else 'đã gửi'}, {failures} lỗi gửi.")
     return int(bool(failures or warnings or (source_warnings and not offers)))

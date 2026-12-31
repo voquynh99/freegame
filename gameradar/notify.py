@@ -4,12 +4,13 @@ import os
 from urllib.parse import urlparse
 from .core import Offer, display_time, key_for, money, safe_url
 from .http import request, NetworkError
+from .smart import deal_score, score_label, steamdb_url
 
 LABEL = {"giveaway": "🎁 GAME TẶNG MIỄN PHÍ", "weekend": "⏳ CHƠI THỬ MIỄN PHÍ",
          "sale": "🔥 GAME GIẢM GIÁ", "zero": "🎁 GIẢM 100% – KIỂM TRA QUYỀN NHẬN"}
 COLORS = {"giveaway": 0x24BE82, "weekend": 0xF5AE38, "sale": 0x5865F2, "zero": 0x22A8A2}
 
-def render(offer: Offer, tz, reminder=False):
+def render(offer: Offer, tz, reminder=False, *, smart=True):
     label = LABEL[offer.kind]
     if reminder:
         label = "⏰ SẮP HẾT HẠN • " + label
@@ -28,8 +29,18 @@ def render(offer: Offer, tz, reminder=False):
             lines.append("⚠️ Tiền tệ gốc của cửa hàng – không phải VND.")
         else:
             lines.append("🌏 Khu vực yêu cầu: Việt Nam")
+    if smart and (score := deal_score(offer)) is not None:
+        bar = "█" * (score // 10) + "░" * (10 - score // 10)
+        lines.append(f"🎯 Điểm ưu đãi: {score}/100 • {score_label(score)}")
+        lines.append(bar)
     if offer.is_low:
         lines.append(f"🏆 Chạm giá thấp lịch sử: {money(offer.low, offer.currency)} ({offer.low_scope})")
+    if offer.observed_low is not None:
+        lines.append(f"📉 Mức thấp nhất GameRadar đã quan sát: {money(offer.observed_low, offer.currency)} (không phải toàn bộ lịch sử Steam)")
+    if offer.review_percent is not None and offer.review_count is not None:
+        lines.append(f"👍 {offer.review_percent}% tích cực • {offer.review_count:,} đánh giá Steam".replace(",", "."))
+    if offer.aaa:
+        lines.append("🎯 Trong danh sách AAA do bạn cấu hình")
     if offer.wishlist:
         lines.append("⭐ Có trong Wishlist – đạt điều kiện theo dõi.")
     if offer.expiry:
@@ -41,32 +52,123 @@ def render(offer: Offer, tz, reminder=False):
     lines.append(f"Nguồn: {offer.source}")
     return lines
 
+def short_sale(o: Offer, smart=True):
+    score = deal_score(o) if smart else None
+    flags = (" ⭐ Wishlist" if o.wishlist else "") + (" 🏆 Giá thấp" if o.is_low or o.observed_low is not None else "")
+    detail = f"-{o.discount}% • {money(o.price, o.currency)}" if o.discount else money(o.price, o.currency)
+    if score is not None:
+        detail += f" • {score}/100"
+    if o.review_percent is not None:
+        detail += f" • 👍 {o.review_percent}%"
+    return detail + flags
+
+def digest_title(count, day=None):
+    return f"🏆 TOP {count} ƯU ĐÃI STEAM • {day}" if day else f"🔥 {count} GAME ĐANG GIẢM GIÁ"
+
+def render_batch(offers, *, day=None, smart=True):
+    lines = [digest_title(len(offers), day)]
+    if day:
+        lines.append("Xếp hạng theo điểm ưu đãi, giá kiểm tra trong lượt gửi.")
+    for idx,o in enumerate(offers, 1):
+        title = " ".join(o.title.split())[:90]
+        lines += [f"{idx}. {title}", short_sale(o, smart)]
+    lines.append("Giá có thể thay đổi; bấm nút để mở trang game.")
+    return "\n".join(lines)
+
+def utf16_len(text):
+    return len(text.encode("utf-16-le")) // 2
+
 class Destination:
-    def __init__(self, name, secret, chat_id=None):
+    def __init__(self, name, secret, chat_id=None, kinds=None):
         self.name, self.secret, self.chat_id = name, secret, chat_id
-        # Thông tin lưu vào state chỉ là mã băm không chứa ID/token.
+        self.kinds = set(kinds) if kinds is not None else {"sale", "giveaway", "weekend", "zero"}
+        # Keep identity exactly the same as v1/v2 so old state still deduplicates.
         self.identity = key_for(name, secret, chat_id)
+        self.show_images = True
+        self.smart = True
+        self.steamdb_links = True
+
+    def configure(self, cfg):
+        self.show_images = cfg.get("notify_images", True)
+        self.smart = cfg.get("smart_deals", True)
+        self.steamdb_links = cfg.get("steamdb_links", True)
+
+    def _telegram(self, text, keyboard, image=""):
+        payload = {"chat_id": self.chat_id, "reply_markup": {"inline_keyboard": keyboard}}
+        # Telegram allows 1024 caption characters, 4096 message chars.
+        # Use a conservative UTF-16 budget for emoji and CJK titles.
+        if self.show_images and safe_url(image) and utf16_len(text) <= 950:
+            photo = {**payload, "photo": image, "caption": text}
+            try:
+                result = request(f"https://api.telegram.org/bot{self.secret}/sendPhoto", payload=photo, retries=0)
+                if not isinstance(result, dict) or not result.get("ok"):
+                    raise NetworkError("Telegram không xác nhận gửi ảnh")
+                return
+            except NetworkError as exc:
+                # Only fall back when Telegram explicitly rejected the request.
+                # Never retry after a timeout or ambiguous server response.
+                if str(exc) not in {"HTTP 400","HTTP 413","HTTP 415"}:
+                    raise
+        result = request(f"https://api.telegram.org/bot{self.secret}/sendMessage",
+            payload={**payload, "text": text, "link_preview_options": {"is_disabled": True}}, retries=0)
+        if not isinstance(result, dict) or not result.get("ok"):
+            raise NetworkError("Telegram không xác nhận gửi")
+
+    def _discord(self, embed):
+        result = request(self.secret, params={"wait": "true"}, payload={"username": "GameRadar",
+                    "embeds": [embed], "allowed_mentions": {"parse": []}}, retries=0)
+        if not isinstance(result, dict) or not result.get("id"):
+            raise NetworkError("Discord không xác nhận gửi")
+
+    def _buttons(self, offer, idx=None):
+        prefix = f"{idx}. " if idx is not None else ""
+        row = [{"text": prefix + "🎮 Mở Steam" if steamdb_url(offer) else prefix + "🎮 Mở ưu đãi",
+                "url": offer.url}]
+        if self.steamdb_links and (link := steamdb_url(offer)):
+            row.append({"text": prefix + "SteamDB", "url": link})
+        return row
+
+    def _links(self, offer):
+        result = f"[Mở ưu đãi](<{offer.url}>)"
+        if self.steamdb_links and (link := steamdb_url(offer)):
+            result += f" • [SteamDB](<{link}>)"
+        return result
 
     def send(self, offer, tz, reminder=False):
-        lines = render(offer, tz, reminder)
+        lines = render(offer, tz, reminder, smart=self.smart)
         if self.name == "Telegram":
             text = "\n".join(lines) + "\n" + offer.source_url
-            payload = {"chat_id": self.chat_id, "text": text[:3800],
-                       "link_preview_options": {"is_disabled": True},
-                       "reply_markup": {"inline_keyboard": [[{"text": "🎮 Mở trang ưu đãi", "url": offer.url}]]}}
-            result = request(f"https://api.telegram.org/bot{self.secret}/sendMessage", payload=payload, retries=0)
-            if not isinstance(result, dict) or not result.get("ok"):
-                raise NetworkError("Telegram không xác nhận gửi")
+            # v2-render bounds notes/title already; still cap unusually long source text.
+            while utf16_len(text) > 3800:
+                text = text[:-100]
+            self._telegram(text, [self._buttons(offer)], offer.image)
         else:
-            embed = {"title": lines[1], "description": "\n".join([lines[0]] + lines[2:] + [f"[{offer.source}]({offer.source_url})"])[:3900],
+            embed = {"title": lines[1], "description": ("\n".join([lines[0]] + lines[2:])[:3500] + "\n" + self._links(offer) +
+                        f" • [Nguồn](<{offer.source_url}>)")[:4096],
                      "url": offer.url, "color": COLORS[offer.kind],
                      "footer": {"text": "GameRadar • Giá và điều kiện có thể thay đổi"}}
-            if safe_url(offer.image):
+            if self.show_images and safe_url(offer.image):
                 embed["image"] = {"url": offer.image}
-            result = request(self.secret, params={"wait": "true"}, payload={"username": "GameRadar",
-                    "embeds": [embed], "allowed_mentions": {"parse": []}}, retries=0)
-            if not isinstance(result, dict) or not result.get("id"):
-                raise NetworkError("Discord không xác nhận gửi")
+            self._discord(embed)
+
+    def send_batch(self, offers, tz, day=None):
+        if not 1 <= len(offers) <= 10:
+            raise ValueError("Nhóm thông báo phải có 1–10 game.")
+        if self.name == "Telegram":
+            text = render_batch(offers, day=day, smart=self.smart)
+            keyboard = [self._buttons(o, i) for i,o in enumerate(offers,1)]
+            self._telegram(text, keyboard, offers[0].image)
+        else:
+            embed = {"title": digest_title(len(offers), day), "color": 0xCFA83C if day else COLORS["sale"],
+                     "description": "Xếp hạng theo điểm ưu đãi, giá kiểm tra trong lượt gửi." if day else "Danh sách ưu đãi mới đủ điều kiện.",
+                     "fields": [{
+                         "name": f"{i}. {' '.join(o.title.split())[:140]}",
+                         "value": short_sale(o, self.smart) + f"\n{self._links(o)}",
+                         "inline": False} for i,o in enumerate(offers,1)],
+                     "footer": {"text": "GameRadar • Giá có thể thay đổi khi mở cửa hàng"}}
+            if self.show_images and safe_url(offers[0].image):
+                embed["image"] = {"url": offers[0].image}
+            self._discord(embed)
 
     def test(self):
         text = "✅ GameRadar đã kết nối thành công! Đây là thông báo kiểm tra, không phải ưu đãi thật."
@@ -83,23 +185,45 @@ class Destination:
 
 def destinations():
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-    webhook = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
     result, warnings = [], []
-    if token and chat_id:
-        if "/" in token or " " in token or not chat_id.lstrip("-").isdigit():
-            warnings.append("TELEGRAM_BOT_TOKEN hoặc TELEGRAM_CHAT_ID không hợp lệ.")
+    routes = {"SALE": {"sale"}, "FREE": {"giveaway", "weekend", "zero"}}
+    common_chat = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    common_webhook = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
+    by_identity = {}
+    def add(dest):
+        if dest.identity in by_identity:
+            by_identity[dest.identity].kinds.update(dest.kinds)
         else:
-            result.append(Destination("Telegram", token, chat_id))
-    elif token or chat_id:
-        warnings.append("Telegram thiếu TOKEN hoặc CHAT_ID.")
-    if webhook:
-        u = urlparse(webhook)
-        if safe_url(webhook) and u.hostname in {"discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"} and u.path.startswith("/api/webhooks/") and not u.query and not u.fragment:
-            result.append(Destination("Discord", webhook))
+            by_identity[dest.identity] = dest
+
+    chats = {kind: os.getenv(f"TELEGRAM_{kind}_CHAT_ID", "").strip() or common_chat for kind in routes}
+    if token and not any(chats.values()):
+        warnings.append("Telegram thiếu CHAT_ID.")
+    if not token and any(chats.values()):
+        warnings.append("Telegram thiếu TOKEN.")
+    if token:
+        for kind, chat in chats.items():
+            if not chat:
+                continue
+            if "/" in token or " " in token or not chat.lstrip("-").isdigit():
+                warnings.append(f"Telegram {kind}: TOKEN hoặc CHAT_ID không hợp lệ.")
+            else:
+                add(Destination("Telegram", token, chat, routes[kind]))
+    for kind in routes:
+        webhook = os.getenv(f"DISCORD_{kind}_WEBHOOK_URL", "").strip() or common_webhook
+        if not webhook:
+            continue
+        try:
+            u = urlparse(webhook)
+            valid = (safe_url(webhook) and u.hostname in {"discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"}
+                     and u.path.startswith("/api/webhooks/") and not u.query and not u.fragment)
+        except ValueError:
+            valid = False
+        if valid:
+            add(Destination("Discord", webhook, kinds=routes[kind]))
         else:
-            warnings.append("DISCORD_WEBHOOK_URL không phải URL webhook Discord hợp lệ.")
-    return result, warnings
+            warnings.append(f"Discord {kind}: URL webhook không hợp lệ.")
+    return list(by_identity.values()), list(dict.fromkeys(warnings))
 
 def print_chat_ids():
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()

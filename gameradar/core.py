@@ -122,6 +122,10 @@ class Offer:
     wishlist: bool = False
     appid: int | None = None
     note: str = ""
+    review_percent: int | None = None
+    review_count: int | None = None
+    aaa: bool = False
+    observed_low: Decimal | None = None
 
     @property
     def is_low(self):
@@ -143,16 +147,61 @@ class Offer:
     def expires(self):
         return self.expiry is not None and self.expiry <= utcnow()
 
+# Defaults for v0.1 configuration files: no new secrets are needed.
+V2_DEFAULTS = {
+    "steam_search_pages": 20, "steam_min_review_percent": 0,
+    "steam_min_review_count": 0, "steam_aaa_only": False,
+    "steam_aaa_appids": [1593500, 2322010, 2358720, 1245620, 292030, 1091500, 1174180, 1716740, 2050650, 1817070, 1888930, 1778820, 1151640, 2420110, 990080, 1086940],
+    "history_max_games": 30000, "history_max_changes": 8,
+    "steam_priority_popular": True
+}
+
+def apply_v2_defaults(cfg):
+    # Preserve explicitly selected settings; update the old factory defaults
+    # only on first migration. Save config.example to opt into different values.
+    if "steam_search_pages" not in cfg:
+        cfg = dict(cfg)
+        if cfg.get("min_discount") == 70:
+            cfg["min_discount"] = 50
+        if cfg.get("max_sales_per_run") == 8:
+            cfg["max_sales_per_run"] = 20
+    return {**V2_DEFAULTS, **cfg}
+
+V3_DEFAULTS = {
+    "smart_deals": True, "smart_high_score": 75,
+    "sale_batch_size": 5, "max_featured_sales_per_run": 3,
+    "notify_images": True, "steamdb_links": True,
+    "daily_top_enabled": True, "daily_top_hour": 20,
+    "daily_top_count": 10, "daily_cache_limit": 80,
+    "daily_recheck_limit": 12
+}
+
+def apply_v3_defaults(cfg):
+    return {**V3_DEFAULTS, **apply_v2_defaults(cfg)}
+
 def validate_config(cfg, wishlist):
+    cfg = apply_v3_defaults(cfg)
     if cfg.get("country") != "VN":
         raise ValueError("Phiên bản này được cấu hình khu vực VN.")
     timezone_for(cfg["timezone"])
     for name, lo, hi in (("min_discount",0,100), ("max_sales_per_run",0,50),
                          ("max_free_per_run",0,50), ("itad_deals_per_store",1,200),
                          ("steam_featured_limit",0,30), ("steam_weekend_checks",0,15),
-                         ("reminder_hours",0,72), ("dedup_days",1,90)):
+                         ("reminder_hours",0,72), ("dedup_days",1,90),
+                         ("steam_search_pages",0,40), ("steam_min_review_percent",0,100),
+                         ("steam_min_review_count",0,10000000),
+                         ("history_max_games",1000,50000), ("history_max_changes",1,20),
+                         ("smart_high_score",0,100), ("sale_batch_size",1,10),
+                         ("max_featured_sales_per_run",0,50), ("daily_top_hour",0,23),
+                         ("daily_top_count",1,10), ("daily_cache_limit",10,200),
+                         ("daily_recheck_limit",0,30)):
         value = cfg.get(name)
         if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
+            raise ValueError("Cấu hình không hợp lệ: " + name)
+    if not isinstance(cfg["steam_aaa_appids"], list) or len(cfg["steam_aaa_appids"]) > 1000 or not all(type(x) is int and x > 0 for x in cfg["steam_aaa_appids"]):
+        raise ValueError("steam_aaa_appids phải là danh sách tối đa 1000 Steam App ID.")
+    for name in ("steam_aaa_only", "steam_priority_popular", "smart_deals", "notify_images", "steamdb_links", "daily_top_enabled"):
+        if type(cfg[name]) is not bool:
             raise ValueError("Cấu hình không hợp lệ: " + name)
     if not isinstance(cfg.get("stores"), list) or not cfg["stores"] or len(cfg["stores"]) > 8:
         raise ValueError("stores phải là danh sách 1–8 cửa hàng.")
