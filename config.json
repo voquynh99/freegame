@@ -1,7 +1,7 @@
 {
   "country": "VN",
   "timezone": "Asia/Ho_Chi_Minh",
-  "min_discount": 70,
+  "min_discount": 50,
   "notify_history_low": true,
   "notify_free": true,
   "notify_weekend": true,
