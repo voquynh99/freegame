@@ -1,11 +1,18 @@
-# GameRadar v0.1.0 Beta
+# GameRadar v0.3.0 Beta
+
+**Đang nâng cấp từ v0.1/v0.2? Xem [UPGRADE-v0.3.md](UPGRADE-v0.3.md) trước.**
 
 Bot thông báo ưu đãi game tiếng Việt, ưu tiên Steam và giá Việt Nam (VND), hỗ trợ Telegram và Discord cùng lúc. Python 3.11+ (khuyến nghị 3.12), không cần cài thư viện Python bên thứ ba.
 
 ## Tính năng
 
+- Smart Deals: điểm ưu đãi 0–100 tính cục bộ, không dùng AI.
+- Anti-Spam 2.0: gom sale thành nhóm, gửi riêng ưu đãi nổi bật.
+- Hình ảnh nguồn game trên Telegram/Discord và nút SteamDB (chỉ mở trang, không scrape).
+- Daily Top 10 sau 20:00 giờ VN, tối đa một bản mỗi kênh sale/ngày; kiểm tra lại giá ứng viên cũ.
+
 - 🎁 Game PC tặng miễn phí từ GamerPower (Steam, Epic Games Store, GOG, Ubisoft khi có). Bỏ qua ưu đãi chỉ dành cho mobile.
-- 🔥 Sale từ IsThereAnyDeal (ITAD) theo khu vực VN, tách từng cửa hàng; nguồn Steam Store dự phòng cho game nổi bật.
+- 🔥 Sale từ IsThereAnyDeal (ITAD) theo khu vực VN, tách từng cửa hàng; Steam Store Search quét luân phiên 20 trang (tối đa 1.000 dòng/lượt) không cần ITAD; Steam nổi bật và Wishlist làm nguồn dự phòng.
 - 🏆 Giá thấp nhất lịch sử ITAD theo tiền tệ/khu vực, cả mức thấp của cửa hàng và toàn bộ cửa hàng được ITAD theo dõi.
 - ⭐ Wishlist bằng Steam App ID hoặc tên game (tên cần ITAD), đặt mức giảm hoặc giá mục tiêu VND. Đạt **một trong hai** điều kiện là gửi.
 - ⏳ Free Weekend: nhận từ mô tả nguồn nếu rõ ràng; kiểm tra thêm khu vực nút chơi/mua của các game Steam giảm giá nổi bật và wishlist.
@@ -68,7 +75,7 @@ URL chứa token có quyền gửi vào kênh, nên giữ kín. Dùng kênh văn
 4. Copy API key vào `ITAD_API_KEY=` trong .env.
 5. Tuân thủ điều khoản và giới hạn API hiện hành.
 
-Không cần ITAD key để nhận quà tặng GamerPower, giá nổi bật Steam và Wishlist bằng Steam ID. ITAD key giúp lấy lịch sử và giá đa cửa hàng. ITAD có thể không có đầy đủ dữ liệu giá tại VN cho tất cả cửa hàng/game. Bot gửi yêu cầu country=VN và mặc định bỏ qua giá ngoại tệ, không giả vờ đổi sang VND. Nếu nguồn chỉ trả USD, bạn có thể bật `allow_other_currencies` để nhận giá gốc có gắn nhãn tiền tệ. Không có phí dịch vụ từ mã nguồn này; API có thể thay đổi điều khoản, phạm vi và quota.
+Không cần ITAD key để nhận quà tặng GamerPower, giá Steam Search mở rộng, Steam nổi bật và Wishlist bằng Steam ID. ITAD key giúp lấy lịch sử và giá đa cửa hàng. ITAD có thể không có đầy đủ dữ liệu giá tại VN cho tất cả cửa hàng/game. Bot gửi yêu cầu country=VN và mặc định bỏ qua giá ngoại tệ, không giả vờ đổi sang VND. Nếu nguồn chỉ trả USD, bạn có thể bật `allow_other_currencies` để nhận giá gốc có gắn nhãn tiền tệ. Không có phí dịch vụ từ mã nguồn này; API có thể thay đổi điều khoản, phạm vi và quota.
 
 ### 4. Chạy kiểm tra trên máy
 
@@ -89,7 +96,7 @@ Hoặc nhấp `run-windows.bat` để quét và gửi ngay. Linux: thay `py -3` 
 
 ### 5. Đưa lên GitHub Actions (không cần thuê VPS)
 
-**Tạo repository mới, public**, ví dụ `GameRadar`. GitHub-hosted runner tiêu chuẩn của repository public miễn phí theo chính sách hiện hành. Repository private có giới hạn phút miễn phí, có khả năng phát sinh chi phí nếu vượt quota; nếu dùng private hãy đặt ngân sách/giới hạn chi ở mức 0 và theo dõi usage. Với lịch 30 phút (khoảng 1.440–1.488 lượt/tháng), phút tính phí có thể vượt quota private.
+**Nếu cài mới**, tạo repository mới, public, ví dụ `GameRadar`. GitHub-hosted runner tiêu chuẩn của repository public miễn phí theo chính sách hiện hành. Repository private có giới hạn phút miễn phí, có khả năng phát sinh chi phí nếu vượt quota; nếu dùng private hãy đặt ngân sách/giới hạn chi ở mức 0 và theo dõi usage. Với lịch 30 phút (khoảng 1.440–1.488 lượt/tháng), phút tính phí có thể vượt quota private.
 
 **Cách dùng GitHub từ trình duyệt:**
 - Đăng nhập https://github.com/new, tạo repo với README (hoặc không).
@@ -131,7 +138,7 @@ Cách CLI giả định repo GitHub rỗng, đã đăng nhập Git và cài Git.
 ## 6. Tùy chỉnh giá giảm và Wishlist
 
 Chỉnh file `config.json` trên GitHub (hoặc local):
-- `min_discount`: 70 mặc định; đổi 50, 80, 90, 95 theo sở thích.
+- `min_discount`: 50 mặc định sau nâng cấp nếu dùng cài đặt mặc định cũ; đổi 50, 80, 90, 95 theo sở thích.
 - `notify_free`, `notify_sales`, `notify_history_low`, `notify_weekend`: bật/tắt từng loại; Wishlist vẫn có thể gửi khi đạt điều kiện.
 - `stores`: tên cửa hàng hỗ trợ, mặc định Steam, Epic Games Store, GOG, Ubisoft Store. Phạm vi thực tế tùy nguồn và khu vực.
 - `max_sales_per_run`: số sale tối đa gửi mỗi kênh mỗi lượt; miễn phí có giới hạn riêng `max_free_per_run`. Các mục chưa gửi có thể xuất hiện trong những lượt sau.
@@ -151,6 +158,14 @@ Chỉnh `wishlist.json`:
 ```
 GameRadar dùng App ID trong URL Steam (sau /app/). Nếu không có Steam App ID, có thể dùng tên chính xác (cần ITAD API key). Wishlist tối đa 30 mục. Xóa game không cần theo dõi khỏi file. Các ví dụ trên chỉ là mục theo dõi, không phải giá hiện tại. Giá mục tiêu chỉ được xét với VND. Không cần kết nối tài khoản Steam; bản này không tự đồng bộ Steam Wishlist.
 
+## 6b. Các tuỳ chọn mới v0.2
+
+Xem [UPGRADE-v0.2.md](UPGRADE-v0.2.md) để biết cách chỉnh số trang, lọc đánh giá/AAA, tách kênh và xuất lịch sử CSV. Bản cập nhật không bao gồm config.json, wishlist.json hoặc data/state.json; giữ nguyên những file có sẵn.
+
+## 6c. Các tùy chọn mới v0.3
+
+Xem [UPGRADE-v0.3.md](UPGRADE-v0.3.md) và config.v0.3.example.json. Bản update giữ nguyên config.json, wishlist.json và data/state.json hiện có.
+
 ## 7. Cấu trúc dự án
 
 ```text
@@ -160,6 +175,9 @@ GameRadar/
     core.py                         # Mô hình ưu đãi, config, VND
     http.py                         # HTTP timeout/retry
     providers.py                    # GamerPower, ITAD, Steam
+    steam_search.py                 # Steam Store Search phân trang
+    smart.py                        # Điểm ưu đãi và liên kết SteamDB
+    daily.py                        # Top 10 theo ngày và xác minh giá
     notify.py                       # Telegram/Discord
     state.py                        # Chống gửi trùng, lưu giá quan sát
     runner.py                       # Điều phối, lọc, CLI
@@ -192,9 +210,9 @@ State được ghi ngay sau mỗi thông báo được xác nhận thành công 
 
 ## 9. Giới hạn beta và nguồn
 
-- Phạm vi Steam Store dự phòng chỉ gồm specials nổi bật và wishlist, không phải toàn bộ Steam.
+- Steam Search quét nhiều trang luân phiên; nguồn dự phòng vẫn gồm specials nổi bật và wishlist. Không bảo đảm toàn bộ Steam mỗi lượt.
 - IsThereAnyDeal lấy tối đa số mục cấu hình trên mỗi cửa hàng; có thể thiếu deal sâu hơn trong danh sách.
-- Lịch sử có nhãn ITAD chỉ khi dữ liệu source cùng tiền tệ và có giá thấp đã ghi nhận. Giá thấp cục bộ chỉ được ghi chú kể từ khi GameRadar bắt đầu quan sát, không coi là lịch sử toàn thị trường.
+- Lịch sử có nhãn ITAD chỉ khi dữ liệu source cùng tiền tệ và có giá thấp đã ghi nhận. Giá thấp cục bộ được lưu và thông báo khi có mức giá thấp thực sự so với lần quan sát trước, không coi là lịch sử toàn thị trường.
 - Free Weekend phát hiện theo dấu hiệu rõ từ GamerPower và trang mua/chơi Steam. Không giả định badge giảm 100% là sở hữu vĩnh viễn. Nguồn Steam Store (JSON và HTML) không có cam kết ổn định; có thể thiếu sự kiện hoặc thay đổi cấu trúc. Game luôn miễn phí, DLC, loot, demo không phải mục tiêu quét.
 - GamerPower có thể cung cấp giờ hết hạn không có múi giờ; chỉ hiển thị nguyên giờ nguồn, không tự giả định và không nhắc theo giờ không rõ. Quà tặng có thể giới hạn region/key.
 - Các kiểm thử ngoại tuyến dùng fixture, không phải ưu đãi thật. Cần thử secrets trên repo của bạn để xác nhận gửi trực tiếp.
