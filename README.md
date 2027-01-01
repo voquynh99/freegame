@@ -1,3 +1,9 @@
+# GameRadar v0.4.0 Beta
+
+**Bản mới:** Steam + Epic miễn phí có thời hạn; sale hot/AAA từ 70% trở lên. Đọc [UPGRADE-v0.4.md](UPGRADE-v0.4.md) trước khi cập nhật. Nội dung tài liệu v0.3 trở xuống bên dưới dùng để tham khảo cài đặt và cấu hình kênh; chính sách cửa hàng/giá của v0.4 được ưu tiên.
+
+---
+
 # GameRadar v0.3.0 Beta
 
 **Đang nâng cấp từ v0.1/v0.2? Xem [UPGRADE-v0.3.md](UPGRADE-v0.3.md) trước.**
