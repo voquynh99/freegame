@@ -14,7 +14,7 @@ def request(url, *, params=None, payload=None, headers=None, as_json=True, retri
     if params:
         url += ("&" if "?" in url else "?") + urlencode(params)
     body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    hdr = {"User-Agent": "GameRadar/0.4.1 (personal game deal notifier)", "Accept": "application/json" if as_json else "text/html"}
+    hdr = {"User-Agent": "GameRadar/0.5.0 (personal game deal notifier)", "Accept": "application/json" if as_json else "text/html"}
     if body is not None:
         hdr["Content-Type"] = "application/json"
     hdr.update(headers or {})

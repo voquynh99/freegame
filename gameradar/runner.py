@@ -19,9 +19,10 @@ from .state import State
 from .steam_search import steam_search_scan, steam_free_scan
 from .epic import epic_scan
 from .epic_catalog import scan_catalog, STATE_KEY as EPIC_STATE_KEY
-from .focus import apply_v4_defaults, validate_focus, curated, eligible_sale, rotate_aaa
+from .focus import validate_focus, curated, eligible_sale, rotate_aaa
 from .freebies import enrich_steam_free, collapse_free, clean_title
 from .steam_promotions import steam_browse_promotions
+from .compare import apply_v5_defaults,validate_compare,PriceMatcher,attach_known
 from . import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,7 +57,7 @@ def merge_offers(offers):
                               aaa=offer.aaa or previous.aaa)
     return list(merged.values())
 
-def collect(cfg, wishlist, state):
+def collect(cfg, wishlist, state, *, comparison_offers=None):
     warnings, offers = [], []
     focus = cfg.get("focus_mode",False)
     epic_ok = False
@@ -137,6 +138,8 @@ def collect(cfg, wishlist, state):
             offers.extend(found)
             offers = enrich_steam_free(offers,cfg)
         offers = [replace(o,aaa=curated(o,cfg)) if o.kind=="sale" else o for o in offers]
+        if comparison_offers is not None:
+            comparison_offers.extend(offers)
         return collapse_free(merge_offers(offers)), warnings
     return merge_offers(offers), warnings
 
@@ -210,7 +213,7 @@ def dispatch(alerts, channels, cfg, state, dry_run=False, failed_channels=None):
             cap = cfg["max_sales_per_run"] if sale else cfg["max_free_per_run"]
             if (sale_count if sale else free_count) >= cap:
                 continue
-            signature = offer.signature
+            signature = offer.comparison.signature if sale and offer.comparison else offer.signature
             dedup_days = cfg["dedup_days"]
             if cfg.get("focus_mode") and not sale:
                 # Stable across direct-store/GamerPower fallback and later-known deadlines.
@@ -260,11 +263,19 @@ def dispatch(alerts, channels, cfg, state, dry_run=False, failed_channels=None):
                 elif len(group) == 1:
                     offer,signature,reminder = group[0]
                     channel.send(offer,cfg["timezone"],reminder)
-                    state.mark(channel.identity,signature)
+                    if offer.comparison:
+                        state.mark_many(channel.identity,[signature,offer.comparison.steam.signature,offer.comparison.epic.signature])
+                    else:
+                        state.mark(channel.identity,signature)
                     time.sleep(1)
                 else:
                     channel.send_batch(items,cfg["timezone"])
-                    state.mark_many(channel.identity,[x[1] for x in group])
+                    signatures=[]
+                    for item,sig,_ in group:
+                        signatures.append(sig)
+                        if item.comparison:
+                            signatures.extend([item.comparison.steam.signature,item.comparison.epic.signature])
+                    state.mark_many(channel.identity,list(dict.fromkeys(signatures)))
                     time.sleep(1)
                 delivered += len(group)
                 message_count += 1
@@ -277,7 +288,7 @@ def dispatch(alerts, channels, cfg, state, dry_run=False, failed_channels=None):
     print(f"Anti-Spam: {delivered} game / {message_count} tin nhắn.")
     return delivered, failures
 
-def send_daily(state, all_offers, alerts, channels, cfg, wishlist, dry_run=False, failed_channels=None):
+def send_daily(state, all_offers, alerts, channels, cfg, wishlist, dry_run=False, failed_channels=None, comparisons=None):
     """One confirmed digest per local day per sale destination. Dry-run previews
     regardless of hour and never commits state. No old price is sent unchecked."""
     if not cfg.get("daily_top_enabled", False):
@@ -293,6 +304,8 @@ def send_daily(state, all_offers, alerts, channels, cfg, wishlist, dry_run=False
     if not dry_run and not eligible:
         return 0,0
     top = build_digest(state,current,cache,cfg,wishlist,sale_qualifies,record=not dry_run)
+    if cfg.get("price_compare"):
+        top=attach_known(top,comparisons or {})
     if not top:
         print("Daily Top: chưa có ứng viên Steam VND đã xác minh; thử lại lượt sau.")
         return 0,0
@@ -334,8 +347,9 @@ def main(argv=None):
         print_chat_ids()
         return 0
     if args.epic_check:
-        cfg=validate_config(apply_v4_defaults(read_json(args.config)),read_json(args.wishlist))
+        cfg=validate_config(apply_v5_defaults(read_json(args.config)),read_json(args.wishlist))
         validate_focus(cfg)
+        validate_compare(cfg)
         state=State(args.state)
         # Diagnostic deliberately starts at zero and never saves the state.
         state.data.pop(EPIC_STATE_KEY,None)
@@ -363,24 +377,27 @@ def main(argv=None):
         return int(fail)
     cfg = read_json(args.config)
     wishlist = read_json(args.wishlist)
-    cfg = apply_v4_defaults(cfg)
+    cfg = apply_v5_defaults(cfg)
     cfg = validate_config(cfg, wishlist)
     validate_focus(cfg)
+    validate_compare(cfg)
     state = State(args.state)
-    offers, source_warnings = collect(cfg, wishlist, state)
+    comparison_offers = []
+    offers, source_warnings = collect(cfg, wishlist, state, comparison_offers=comparison_offers)
     for warning in source_warnings:
         print("⚠️ " + warning, file=sys.stderr)
     alerts = select_offers(offers, cfg, state, update=not args.dry_run)
+    dispatch_alerts, comparisons = PriceMatcher(comparison_offers or offers,cfg,state).prepare(alerts)
     failed_channels = set()
-    delivered, failures = dispatch(alerts, channels, cfg, state,args.dry_run,failed_channels=failed_channels)
-    daily_sent,daily_failures = send_daily(state,offers,alerts,channels,cfg,wishlist,args.dry_run,failed_channels)
+    delivered, failures = dispatch(dispatch_alerts, channels, cfg, state,args.dry_run,failed_channels=failed_channels)
+    daily_sent,daily_failures = send_daily(state,offers,alerts,channels,cfg,wishlist,args.dry_run,failed_channels,comparisons=comparisons)
     failures += daily_failures
     if daily_sent:
         print(f"Daily Top: gửi {daily_sent} bản tổng hợp.")
     if not args.dry_run:
         state.prune(cfg["dedup_days"], cfg["history_max_games"])
         state.save()
-    print(f"Hoàn tất: {len(offers)} ưu đãi, {len(alerts)} đủ điều kiện, {delivered} {'hiển thị' if args.dry_run else 'đã gửi'}, {failures} lỗi gửi.")
+    print(f"Hoàn tất: {len(offers)} ưu đãi, {len(dispatch_alerts)} thông báo game đủ điều kiện (đã gộp cặp), {delivered} {'hiển thị' if args.dry_run else 'đã gửi'}, {failures} lỗi gửi.")
     return int(bool(failures or warnings or (source_warnings and not offers)))
 
 if __name__ == "__main__":

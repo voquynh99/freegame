@@ -24,7 +24,7 @@ def slug_for(row):
                 return slug
     return ""
 
-def epic_offer(row, cfg, now=None, *, catalog=False):
+def epic_offer(row, cfg, now=None, *, catalog=False, allow_regular=False):
     now = now or utcnow()
     allowed={"BASE_GAME","EDITION"} if catalog else {"BASE_GAME"}
     if not isinstance(row,dict) or row.get("offerType") not in allowed:
@@ -41,7 +41,7 @@ def epic_offer(row, cfg, now=None, *, catalog=False):
     decimals = (price_data.get("currencyInfo") or {}).get("decimals")
     if type(decimals) is not int or not 0 <= decimals <= 4:
         return None
-    if original is None or final is None or original <= 0 or not 0 <= final < original:
+    if original is None or final is None or original <= 0 or not 0 <= final <= original or (final == original and not allow_regular):
         return None
     promos = (row.get("promotions") or {}).get("promotionalOffers") or []
     active = []
@@ -64,7 +64,7 @@ def epic_offer(row, cfg, now=None, *, catalog=False):
                 known_rule_ends.append(end)
                 if end>now:
                     rule_ends.append(end)
-    if catalog and known_rule_ends and not rule_ends and not active:
+    if catalog and final<original and known_rule_ends and not rule_ends and not active:
         # A stale offer whose known applied promotion(s) all ended.
         return None
     if final == 0:
@@ -88,7 +88,7 @@ def epic_offer(row, cfg, now=None, *, catalog=False):
                     if (p.get("discountSetting") or {}).get("discountType") == "PERCENTAGE"
                     and (pct:=number((p.get("discountSetting") or {}).get("discountPercentage"))) is not None
                     and abs(pct-remaining) <= Decimal("0.51")]
-        expiry = min(matching) if matching else (min(rule_ends) if rule_ends else None)
+        expiry = (min(matching) if matching else (min(rule_ends) if rule_ends else None)) if final<original else None
     slug = slug_for(row)
     if slug:
         url=f"{STORE}/en-US/p/{slug}"

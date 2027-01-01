@@ -1,3 +1,9 @@
+# GameRadar v0.5.0 Beta — Steam / Epic Price Compare
+
+**Bản mới:** so sánh giá cùng phiên bản game hot/AAA giảm từ 70% trở lên, gộp hai giá Steam/Epic và chỉ ra store rẻ hơn. Vẫn quét toàn bộ danh mục sale Epic và duy trì game miễn phí có thời hạn. Xem [UPGRADE-v0.5.md](UPGRADE-v0.5.md) để cập nhật mà không mất cấu hình, state hoặc GitHub Secrets. Các phần tài liệu cũ dưới đây chỉ để tham khảo; chính sách v0.5 được ưu tiên.
+
+---
+
 # GameRadar v0.4.1 Beta — Epic Full Catalog
 
 **Bản cập nhật:** quét toàn bộ các trang game đang giảm giá được Epic storefront trả về cho Việt Nam (bao gồm bản game đầy đủ và edition, bỏ DLC/add-on/bundle), giữ bộ lọc 70% và hot/AAA. Xem [UPGRADE-v0.4.1.md](UPGRADE-v0.4.1.md). Các hướng dẫn v0.4 trở xuống bên dưới được giữ để tham khảo; cấu hình và giới hạn v0.4.1 được ưu tiên.
