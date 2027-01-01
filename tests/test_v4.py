@@ -159,6 +159,7 @@ class FocusTests(TestCase):
         self.assertEqual(len(first),6)
         self.assertFalse(set(first)&set(second))
 
+    @mock.patch("gameradar.runner.scan_catalog",return_value=mock.Mock(offers=[],warnings=[],full_this_run=False))
     @mock.patch("gameradar.runner.enrich_steam_free",side_effect=lambda offers,cfg:offers)
     @mock.patch("gameradar.runner.steam_browse_promotions",return_value=([],[]))
     @mock.patch("gameradar.runner.steam_scan",return_value=([],[]))

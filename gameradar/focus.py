@@ -1,5 +1,6 @@
 """Focused Steam/Epic alerts: a strict sale floor and transparent hot/AAA criteria."""
 from dataclasses import replace
+import re
 from .core import apply_v3_defaults, normalize, store_key
 
 # Editorial seed list, not an official AAA classification. Exact App IDs or
@@ -80,7 +81,44 @@ HOT_NAMES = ["Alan Wake 2", "Grand Theft Auto V", "Grand Theft Auto V Enhanced",
              "The Last of Us Part I", "Control", "The Witcher 3: Wild Hunt – Complete Edition",
              "Cyberpunk 2077: Ultimate Edition", "Horizon Zero Dawn Remastered",
              "Horizon Forbidden West", "Marvel’s Spider-Man Remastered", "Red Dead Redemption 2",
-             "Dying Light 2 Stay Human: Reloaded Edition", "DEATHLOOP"]
+             "Dying Light 2 Stay Human: Reloaded Edition", "DEATHLOOP",
+             "Borderlands 2", "Borderlands 3", "Borderlands 4", "Tiny Tina's Wonderlands",
+             "BioShock Remastered","BioShock 2 Remastered","BioShock Infinite","BioShock: The Collection",
+             "HITMAN World of Assassination","Hitman 3","HITMAN 2","HITMAN",
+             "Assassin's Creed Mirage","Assassin's Creed Shadows","Prince of Persia: The Lost Crown",
+             "Avatar: Frontiers of Pandora","Watch Dogs","Watch Dogs 2","Watch Dogs: Legion",
+             "Tom Clancy's The Division","Tom Clancy's The Division 2","Tom Clancy's Ghost Recon Wildlands",
+             "Tom Clancy's Ghost Recon Breakpoint","Tom Clancy's Rainbow Six Siege",
+             "Assassin's Creed III Remastered","Assassin's Creed Rogue Remastered",
+             "Batman: Arkham Knight","Batman: Arkham City","Batman: Arkham Asylum","Gotham Knights",
+             "Suicide Squad: Kill the Justice League","Hogwarts Legacy","The Callisto Protocol",
+             "The Outer Worlds","The Outer Worlds 2","The Outer Worlds: Spacer's Choice Edition",
+             "Dying Light: The Beast","Dead Island","Dead Island 2","Dead Island Riptide",
+             "A Plague Tale: Innocence","A Plague Tale: Requiem","World War Z","World War Z: Aftermath",
+             "SnowRunner","Expeditions: A MudRunner Game","MudRunner","Sifu","Kena: Bridge of Spirits",
+             "Marvel's Guardians of the Galaxy","Marvel's Midnight Suns","Marvel's Avengers",
+             "Dishonored","Dishonored 2","Dishonored: Death of the Outsider","Prey","RAGE 2",
+             "Civilization VI","Sid Meier's Civilization VI","Sid Meier's Civilization VII",
+             "XCOM 2","XCOM: Enemy Unknown","Frostpunk","Frostpunk 2",
+             "Cities: Skylines","Cities: Skylines II","Jurassic World Evolution","Jurassic World Evolution 2",
+             "Saints Row","Saints Row IV","Mafia III: Definitive Edition","Mafia: The Old Country",
+             "Kingdom Come: Deliverance Royal Edition","Crysis Remastered","Crysis 2 Remastered","Crysis 3 Remastered",
+             "The Lord of the Rings: Return to Moria","Subnautica","Subnautica: Below Zero",
+             "No Man's Sky","Outer Wilds","Disco Elysium","INSIDE","LIMBO","Celeste","Cuphead",
+             "It Takes Two","A Way Out","Split Fiction","Unravel Two","Overcooked! 2","Overcooked! All You Can Eat",
+             "Darkest Dungeon","Darkest Dungeon II","Slay the Spire","Dead Cells","Blasphemous","Blasphemous 2",
+             "Ghostrunner","Ghostrunner 2","PAYDAY 2","PAYDAY 3","Killing Floor 2",
+             "The Surge","The Surge 2","Lords of the Fallen","Lies of P","Nioh","Nioh 2",
+             "Final Fantasy XVI","FINAL FANTASY XV WINDOWS EDITION","NieR:Automata","NieR Replicant",
+             "Control","Alan Wake Remastered","Returnal","Ratchet & Clank: Rift Apart",
+             "Death Stranding 2: On the Beach","Demon's Souls","Sackboy: A Big Adventure",
+             "Star Wars Outlaws","STAR WARS Battlefront II: Celebration Edition","Star Wars Jedi: Fallen Order",
+             "LEGO Star Wars: The Skywalker Saga","LEGO Batman 3: Beyond Gotham","LEGO Marvel Super Heroes",
+             "The Walking Dead: The Telltale Definitive Series","Life is Strange","Life is Strange: True Colors",
+             "Detroit: Become Human","Heavy Rain","Beyond: Two Souls","The Quarry","Until Dawn",
+             "Outlast","Outlast 2","The Outlast Trials","Amnesia: The Bunker","SOMA",
+             "Little Nightmares","Little Nightmares II","Little Nightmares III","Alien: Isolation",
+             "HITMAN World of Assassination Part One","Football Manager 2024","Football Manager 26"]
 
 def apply_v4_defaults(cfg):
     old_ids = cfg.get("steam_aaa_appids", [])
@@ -104,19 +142,33 @@ def apply_v4_defaults(cfg):
             "hot_min_positive": cfg.get("hot_min_positive", 80),
             "steam_aaa_checks": cfg.get("steam_aaa_checks", 6),
             "steam_free_pages": cfg.get("steam_free_pages", 2),
-            "steam_free_checks": cfg.get("steam_free_checks", 10)}
+            "steam_free_checks": cfg.get("steam_free_checks", 10),
+            "epic_catalog_seconds":cfg.get("epic_catalog_seconds",480),
+            "epic_catalog_page_limit":cfg.get("epic_catalog_page_limit",0),
+            "epic_sale_scope":cfg.get("epic_sale_scope","hot")}
 
 def validate_focus(cfg):
     for key, low, high in (("hot_min_reviews", 1000, 10000000),
                            ("hot_min_positive", 50, 100), ("steam_aaa_checks", 0, 20),
-                           ("steam_free_pages", 0, 4), ("steam_free_checks", 0, 20)):
+                           ("steam_free_pages", 0, 4), ("steam_free_checks", 0, 20),
+                           ("epic_catalog_seconds",15,900),("epic_catalog_page_limit",0,500)):
         val = cfg[key]
         if type(val) is not int or not low <= val <= high:
             raise ValueError("Cấu hình không hợp lệ: " + key)
+    if cfg["epic_sale_scope"] not in ("hot","all"):
+        raise ValueError("epic_sale_scope phải là hot hoặc all.")
     if not isinstance(cfg["hot_titles"], list) or not all(isinstance(x,str) for x in cfg["hot_titles"]):
         raise ValueError("hot_titles phải là danh sách tên game.")
 
+def epic_title_key(title):
+    # Remove trademark glyphs before NFKC expands ™ to TM.
+    # Match full-game editions conservatively; no fuzzy substring matching.
+    key=normalize(str(title or "").replace("™","").replace("®","").replace("©",""))
+    return re.sub(r" (?:standard|deluxe|digital deluxe|gold|ultimate|complete|definitive|premium|enhanced|game of the year|goty|anniversary|legendary|collector s) edition$","",key).strip()
+
 def curated(offer, cfg):
+    if store_key(offer.store)=="epic":
+        return epic_title_key(offer.title) in {epic_title_key(t) for t in cfg.get("hot_titles",[])}
     return ((store_key(offer.store) == "steam" and offer.appid in cfg.get("steam_aaa_appids", []))
             or normalize(offer.title) in {normalize(t) for t in cfg.get("hot_titles", [])})
 
@@ -131,7 +183,8 @@ def eligible_sale(offer,cfg):
             and offer.price is not None and offer.price > 0
             and offer.regular is not None and offer.regular > offer.price
             and max(70, cfg["min_discount"]) <= offer.discount <= 99
-            and is_hot(offer,cfg) and not offer.expires)
+            and (is_hot(offer,cfg) or (store_key(offer.store)=="epic" and cfg.get("epic_sale_scope")=="all"))
+            and not offer.expires)
 
 def rotate_aaa(cfg, state):
     ids = cfg["steam_aaa_appids"]

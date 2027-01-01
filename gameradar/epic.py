@@ -1,6 +1,7 @@
 """Epic public storefront promotions feed (unofficial interface, no API key)."""
 from decimal import Decimal
 import re
+from urllib.parse import urlencode
 from .core import Offer, number, parse_time, safe_url, utcnow
 from .http import request, NetworkError
 
@@ -18,13 +19,17 @@ def slug_for(row):
     for slug in candidates:
         if isinstance(slug,str):
             slug = slug.removesuffix("/home")
-            if re.fullmatch(r"[A-Za-z0-9_-]+",slug) and slug.lower() not in {"[]","home"}:
+            if (re.fullmatch(r"[A-Za-z0-9_-]+",slug) and slug.lower() not in {"[]","home"}
+                    and not re.fullmatch(r"[a-fA-F0-9]{32}",slug)):
                 return slug
     return ""
 
-def epic_offer(row, cfg, now=None):
+def epic_offer(row, cfg, now=None, *, catalog=False):
     now = now or utcnow()
-    if not isinstance(row,dict) or row.get("offerType") != "BASE_GAME":
+    allowed={"BASE_GAME","EDITION"} if catalog else {"BASE_GAME"}
+    if not isinstance(row,dict) or row.get("offerType") not in allowed:
+        return None
+    if row.get("status") not in (None,"ACTIVE"):
         return None
     if not row.get("id") or not row.get("title"):
         return None
@@ -47,13 +52,34 @@ def epic_offer(row, cfg, now=None):
                 active.append(promo)
     # Only time-limited free-to-claim promotional offers. Upcoming and permanent F2P excluded.
     expiry = None
+    kind = "sale" if final > 0 else "giveaway"
+    # Price line rules are discounts actually applied to this regional price.
+    # Use the earliest future rule end as a conservative time bound.
+    rule_ends=[]
+    known_rule_ends=[]
+    for line in (row.get("price") or {}).get("lineOffers") or []:
+        for rule in line.get("appliedRules") or []:
+            end=parse_time(rule.get("endDate"))
+            if end:
+                known_rule_ends.append(end)
+                if end>now:
+                    rule_ends.append(end)
+    if catalog and known_rule_ends and not rule_ends and not active:
+        # A stale offer whose known applied promotion(s) all ended.
+        return None
     if final == 0:
         free = [parse_time(p["endDate"]) for p in active
                 if (p.get("discountSetting") or {}).get("discountType") == "PERCENTAGE"
                 and (p.get("discountSetting") or {}).get("discountPercentage") == 0]
         if not free:
-            return None
-        expiry = min(free)
+            if not catalog:
+                return None
+            # 100% price drop observed but claim rights/time window may be
+            # unclear. Preserve it as zero, not an inferred permanent license.
+            kind="zero"
+            expiry=min(rule_ends) if rule_ends else None
+        else:
+            expiry = min(free)
     else:
         # Paid offers are based on current catalog price; only attach an
         # expiry if the promotional window and price percentage agree.
@@ -62,19 +88,26 @@ def epic_offer(row, cfg, now=None):
                     if (p.get("discountSetting") or {}).get("discountType") == "PERCENTAGE"
                     and (pct:=number((p.get("discountSetting") or {}).get("discountPercentage"))) is not None
                     and abs(pct-remaining) <= Decimal("0.51")]
-        expiry = min(matching) if matching else None
+        expiry = min(matching) if matching else (min(rule_ends) if rule_ends else None)
     slug = slug_for(row)
-    url = f"{STORE}/en-US/p/{slug}" if slug else f"{STORE}/en-US/free-games"
+    if slug:
+        url=f"{STORE}/en-US/p/{slug}"
+    elif catalog:
+        url=f"{STORE}/en-US/browse?"+urlencode({"q":str(row["title"])})
+    else:
+        url=f"{STORE}/en-US/free-games"
     images = [x for x in row.get("keyImages",[]) if isinstance(x,dict)]
     image = next((safe_url(x.get("url")) for x in images if x.get("type") in {"OfferImageWide","DieselStoreFrontWide","Featured"} and safe_url(x.get("url"))),"")
     divisor = Decimal(10) ** decimals
     return Offer(uid="epic:"+str(row["id"]), title=str(row["title"]), store="Epic Games Store",
-                 kind="giveaway" if final == 0 else "sale", source="Epic Games Store",
+                 kind=kind, source="Epic Games Store",
                  source_url=url, url=url, price=final/divisor,
                  regular=original/divisor, currency=currency,
                  discount=int((original-final)*100/original), expiry=expiry,image=image,
                  note=("Nhận trước khi hết hạn để giữ game trong thư viện Epic; kiểm tra quyền nhận ở khu vực Việt Nam."
-                       if final == 0 else "Giá theo cửa hàng Epic khu vực yêu cầu VN; tiền tệ gốc."))
+                       if kind == "giveaway" else
+                       "Epic đang giảm 100%; mở trang game để xác minh quyền nhận và giữ game."
+                       if kind == "zero" else "Giá theo cửa hàng Epic khu vực yêu cầu VN; tiền tệ gốc."))
     
 def epic_scan(cfg):
     result=request(ENDPOINT,params={"locale":"en-US","country":cfg["country"],

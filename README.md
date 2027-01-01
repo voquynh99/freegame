@@ -1,3 +1,9 @@
+# GameRadar v0.4.1 Beta — Epic Full Catalog
+
+**Bản cập nhật:** quét toàn bộ các trang game đang giảm giá được Epic storefront trả về cho Việt Nam (bao gồm bản game đầy đủ và edition, bỏ DLC/add-on/bundle), giữ bộ lọc 70% và hot/AAA. Xem [UPGRADE-v0.4.1.md](UPGRADE-v0.4.1.md). Các hướng dẫn v0.4 trở xuống bên dưới được giữ để tham khảo; cấu hình và giới hạn v0.4.1 được ưu tiên.
+
+---
+
 # GameRadar v0.4.0 Beta
 
 **Bản mới:** Steam + Epic miễn phí có thời hạn; sale hot/AAA từ 70% trở lên. Đọc [UPGRADE-v0.4.md](UPGRADE-v0.4.md) trước khi cập nhật. Nội dung tài liệu v0.3 trở xuống bên dưới dùng để tham khảo cài đặt và cấu hình kênh; chính sách cửa hàng/giá của v0.4 được ưu tiên.

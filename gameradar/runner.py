@@ -18,6 +18,7 @@ from .providers import gamerpower, itad_sales, lookup_wishlist, steam_scan
 from .state import State
 from .steam_search import steam_search_scan, steam_free_scan
 from .epic import epic_scan
+from .epic_catalog import scan_catalog, STATE_KEY as EPIC_STATE_KEY
 from .focus import apply_v4_defaults, validate_focus, curated, eligible_sale, rotate_aaa
 from .freebies import enrich_steam_free, collapse_free, clean_title
 from .steam_promotions import steam_browse_promotions
@@ -40,6 +41,8 @@ def merge_offers(offers):
         # Ưu tiên báo giá thấp hơn, rồi dữ liệu lịch sử ITAD và dữ liệu wishlist.
         if offer.kind in {"giveaway","weekend","zero"}:
             preferred = max((previous,offer),key=lambda x:(x.source in {"Epic Games Store","Steam Store Browse"},bool(x.expiry),x.source.startswith("Steam Store")))
+        elif store=="epic" and (offer.source=="Epic Games Store") != (previous.source=="Epic Games Store"):
+            preferred=offer if offer.source=="Epic Games Store" else previous
         elif offer.price is not None and previous.price is not None and offer.price != previous.price:
             preferred = offer if offer.price < previous.price else previous
         else:
@@ -57,12 +60,17 @@ def collect(cfg, wishlist, state):
     warnings, offers = [], []
     focus = cfg.get("focus_mode",False)
     epic_ok = False
+    epic_catalog = None
     if focus and "epic" in {store_key(s) for s in cfg["stores"]}:
         try:
             offers.extend(epic_scan(cfg))
             epic_ok = True
         except (NetworkError, ValueError, TypeError, AttributeError, KeyError):
             warnings.append("Epic Promotions không phản hồi; dùng GamerPower dự phòng, hạn có thể chưa rõ.")
+        if cfg.get("notify_sales") or cfg.get("notify_free"):
+            epic_catalog=scan_catalog(cfg,state)
+            offers.extend(epic_catalog.offers)
+            warnings.extend(epic_catalog.warnings)
     if cfg.get("notify_free") or cfg.get("notify_weekend"):
         try:
             gp = gamerpower(cfg)
@@ -88,7 +96,7 @@ def collect(cfg, wishlist, state):
         except (NetworkError, ValueError, TypeError, AttributeError):
             warnings.append("ITAD gặp lỗi, tiếp tục với Steam/GamerPower.")
     else:
-        print("Không dùng ITAD_API_KEY; ưu tiên Steam Search, GamerPower và lịch sử quan sát.")
+        print("Không dùng ITAD_API_KEY; ưu tiên Steam Search, Epic Catalog, GamerPower và lịch sử quan sát.")
     if "steam" in {store_key(s) for s in cfg["stores"]}:
         try:
             if focus and cfg.get("notify_free"):
@@ -111,6 +119,15 @@ def collect(cfg, wishlist, state):
                       aaa=offer.aaa or (store_key(offer.store) == "steam" and offer.appid in cfg.get("steam_aaa_appids", [])))
               for offer in offers]
     if focus:
+        # Direct regional prices take precedence over stale aggregator deals.
+        # When a complete scan covered every page in this run, ITAD is not
+        # needed for Epic sale coverage. Retain it for unscanned pages on errors.
+        direct_epic={(normalize(o.title),o.kind) for o in offers if store_key(o.store)=="epic"
+                     and o.source=="Epic Games Store"}
+        offers=[o for o in offers if not (store_key(o.store)=="epic" and o.kind=="sale"
+                and o.source!="Epic Games Store"
+                and ((normalize(o.title),o.kind) in direct_epic or
+                     (epic_catalog is not None and epic_catalog.full_this_run)))]
         # Use the Epic storefront as authoritative for its weekly free promotions.
         offers = [o for o in offers if not (epic_ok and store_key(o.store)=="epic"
                     and o.kind in {"zero","giveaway","weekend"} and o.source!="Epic Games Store")]
@@ -300,6 +317,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="GameRadar – Steam + Epic, game hot/AAA giảm từ 70%")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Quét và xem thông báo, không gửi/ghi state")
+    mode.add_argument("--epic-check", action="store_true", help="Chỉ kiểm tra toàn bộ danh mục sale Epic từ đầu, không gửi/ghi state")
     mode.add_argument("--test-message", action="store_true", help="Chỉ thử kết nối Telegram và Discord")
     mode.add_argument("--export-history", type=Path, metavar="CSV", help="Xuất lịch sử giá đã lưu ra CSV, không quét/gửi")
     mode.add_argument("--telegram-chat-id", action="store_true", help="Tìm chat ID sau khi gửi /start")
@@ -315,6 +333,17 @@ def main(argv=None):
     if args.telegram_chat_id:
         print_chat_ids()
         return 0
+    if args.epic_check:
+        cfg=validate_config(apply_v4_defaults(read_json(args.config)),read_json(args.wishlist))
+        validate_focus(cfg)
+        state=State(args.state)
+        # Diagnostic deliberately starts at zero and never saves the state.
+        state.data.pop(EPIC_STATE_KEY,None)
+        print("GameRadar v"+__version__+" – kiểm tra Epic Catalog",flush=True)
+        result=scan_catalog(cfg,state)
+        for w in result.warnings:
+            print("⚠️ "+w,file=sys.stderr)
+        return 0 if result.complete else 1
     channels, warnings = destinations()
     for warning in warnings:
         print("⚠️ " + warning, file=sys.stderr)
