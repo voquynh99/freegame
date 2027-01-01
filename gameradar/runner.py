@@ -16,7 +16,11 @@ from .smart import deal_score, steamdb_url
 from .daily import refresh_shortlist, build_digest, day_key, due, digest_signature
 from .providers import gamerpower, itad_sales, lookup_wishlist, steam_scan
 from .state import State
-from .steam_search import steam_search_scan
+from .steam_search import steam_search_scan, steam_free_scan
+from .epic import epic_scan
+from .focus import apply_v4_defaults, validate_focus, curated, eligible_sale, rotate_aaa
+from .freebies import enrich_steam_free, collapse_free, clean_title
+from .steam_promotions import steam_browse_promotions
 from . import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +38,9 @@ def merge_offers(offers):
             merged[key] = offer
             continue
         # Ưu tiên báo giá thấp hơn, rồi dữ liệu lịch sử ITAD và dữ liệu wishlist.
-        if offer.price is not None and previous.price is not None and offer.price != previous.price:
+        if offer.kind in {"giveaway","weekend","zero"}:
+            preferred = max((previous,offer),key=lambda x:(x.source in {"Epic Games Store","Steam Store Browse"},bool(x.expiry),x.source.startswith("Steam Store")))
+        elif offer.price is not None and previous.price is not None and offer.price != previous.price:
             preferred = offer if offer.price < previous.price else previous
         else:
             preferred = max((previous, offer), key=lambda x: (x.is_low, x.source == "IsThereAnyDeal", bool(x.expiry)))
@@ -49,9 +55,25 @@ def merge_offers(offers):
 
 def collect(cfg, wishlist, state):
     warnings, offers = [], []
+    focus = cfg.get("focus_mode",False)
+    epic_ok = False
+    if focus and "epic" in {store_key(s) for s in cfg["stores"]}:
+        try:
+            offers.extend(epic_scan(cfg))
+            epic_ok = True
+        except (NetworkError, ValueError, TypeError, AttributeError, KeyError):
+            warnings.append("Epic Promotions không phản hồi; dùng GamerPower dự phòng, hạn có thể chưa rõ.")
     if cfg.get("notify_free") or cfg.get("notify_weekend"):
         try:
-            offers.extend(gamerpower(cfg))
+            gp = gamerpower(cfg)
+            if focus:
+                for o in gp:
+                    for store in o.store.split(" / "):
+                        sk = store_key(store)
+                        if sk == "steam" or (sk == "epic" and not epic_ok):
+                            offers.append(replace(o,store=store))
+            else:
+                offers.extend(gp)
         except (NetworkError, ValueError, TypeError, AttributeError):
             warnings.append("GamerPower không phản hồi hoặc thay đổi dữ liệu.")
     key = os.getenv("ITAD_API_KEY", "").strip()
@@ -69,12 +91,17 @@ def collect(cfg, wishlist, state):
         print("Không dùng ITAD_API_KEY; ưu tiên Steam Search, GamerPower và lịch sử quan sát.")
     if "steam" in {store_key(s) for s in cfg["stores"]}:
         try:
+            if focus and cfg.get("notify_free"):
+                freebies, w = steam_free_scan(cfg)
+                offers.extend(freebies)
+                warnings.extend(w)
             broad, w = steam_search_scan(cfg, wishlist, state)
             offers.extend(broad)
             warnings.extend(w)
             # Preserve direct wishlist and Free Weekend checks. Featured is
             # also a fallback when the public search endpoint changes.
-            steam, w = steam_scan(cfg, wishlist, check_featured=(not broad or cfg.get("notify_weekend", True)))
+            steam, w = steam_scan(cfg, wishlist, check_featured=(not broad or cfg.get("notify_weekend", True)),
+                                 extra_ids=rotate_aaa(cfg,state) if focus else ())
             warnings.extend(w)
             offers.extend(steam)
         except (NetworkError, ValueError, TypeError, AttributeError):
@@ -83,6 +110,17 @@ def collect(cfg, wishlist, state):
     offers = [replace(offer, wishlist=offer.wishlist or wishlist_match(offer, wishlist, cfg["min_discount"]),
                       aaa=offer.aaa or (store_key(offer.store) == "steam" and offer.appid in cfg.get("steam_aaa_appids", [])))
               for offer in offers]
+    if focus:
+        # Use the Epic storefront as authoritative for its weekly free promotions.
+        offers = [o for o in offers if not (epic_ok and store_key(o.store)=="epic"
+                    and o.kind in {"zero","giveaway","weekend"} and o.source!="Epic Games Store")]
+        if cfg.get("notify_free") or cfg.get("notify_weekend"):
+            found,w = steam_browse_promotions(offers,cfg)
+            warnings.extend(w)
+            offers.extend(found)
+            offers = enrich_steam_free(offers,cfg)
+        offers = [replace(o,aaa=curated(o,cfg)) if o.kind=="sale" else o for o in offers]
+        return collapse_free(merge_offers(offers)), warnings
     return merge_offers(offers), warnings
 
 def sale_filter(offer, cfg):
@@ -99,6 +137,8 @@ def sale_filter(offer, cfg):
     return True
 
 def sale_qualifies(offer, cfg):
+    if cfg.get("focus_mode"):
+        return eligible_sale(offer,cfg)
     normal = cfg.get("notify_sales") and offer.discount > 0 and offer.discount >= cfg["min_discount"]
     historical = cfg.get("notify_history_low") and offer.discount > 0 and (offer.is_low or offer.observed_low is not None)
     return offer.wishlist or ((normal or historical) and sale_filter(offer, cfg))
@@ -106,7 +146,7 @@ def sale_qualifies(offer, cfg):
 def select_offers(offers, cfg, state, *, update=True):
     alerts = []
     for offer in offers:
-        if offer.expires:
+        if offer.expires or (cfg.get("focus_mode") and store_key(offer.store) not in {"steam","epic"}):
             continue
         if offer.kind == "giveaway" and cfg.get("notify_free"):
             alerts.append(offer)
@@ -154,7 +194,15 @@ def dispatch(alerts, channels, cfg, state, dry_run=False, failed_channels=None):
             if (sale_count if sale else free_count) >= cap:
                 continue
             signature = offer.signature
-            seen = channel is not None and state.seen(channel.identity, signature, cfg["dedup_days"])
+            dedup_days = cfg["dedup_days"]
+            if cfg.get("focus_mode") and not sale:
+                # Stable across direct-store/GamerPower fallback and later-known deadlines.
+                promo = "trial" if offer.kind=="weekend" else "claim"
+                signature = key_for("v4-free",store_key(offer.store),normalize(clean_title(offer.title)),promo)
+                if promo=="trial":
+                    dedup_days=min(dedup_days,5)
+            seen = channel is not None and (state.seen(channel.identity, signature, dedup_days)
+                or (cfg.get("focus_mode") and not sale and state.seen(channel.identity, offer.signature, dedup_days)))
             reminder = bool(seen and offer.expiry and cfg["reminder_hours"] > 0 and
                             timedelta(0) < offer.expiry - utcnow() <= timedelta(hours=cfg["reminder_hours"]) and
                             offer.kind in {"giveaway", "weekend", "zero"})
@@ -162,7 +210,7 @@ def dispatch(alerts, channels, cfg, state, dry_run=False, failed_channels=None):
                 if not reminder:
                     continue
                 signature = key_for(signature, "reminder")
-                if state.seen(channel.identity, signature, cfg["dedup_days"]):
+                if state.seen(channel.identity, signature, dedup_days):
                     continue
             if signature in seen_in_plan:
                 continue
@@ -249,7 +297,7 @@ def send_daily(state, all_offers, alerts, channels, cfg, wishlist, dry_run=False
     return sent,failures
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="GameRadar – Steam, Epic, GOG, Ubisoft")
+    parser = argparse.ArgumentParser(description="GameRadar – Steam + Epic, game hot/AAA giảm từ 70%")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Quét và xem thông báo, không gửi/ghi state")
     mode.add_argument("--test-message", action="store_true", help="Chỉ thử kết nối Telegram và Discord")
@@ -286,7 +334,9 @@ def main(argv=None):
         return int(fail)
     cfg = read_json(args.config)
     wishlist = read_json(args.wishlist)
+    cfg = apply_v4_defaults(cfg)
     cfg = validate_config(cfg, wishlist)
+    validate_focus(cfg)
     state = State(args.state)
     offers, source_warnings = collect(cfg, wishlist, state)
     for warning in source_warnings:

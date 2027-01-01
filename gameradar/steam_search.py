@@ -153,12 +153,12 @@ def parse_search_page(html, cfg):
     parser.finish()
     return [o for row in parser.rows if (o := row_to_offer(row, cfg))], len(parser.rows)
 
-def fetch_page(page, cfg):
+def fetch_page(page, cfg, *, free_only=False):
     result = request(STEAM + "/search/results/", params={
         "query": "", "start": page * PAGE_SIZE, "count": PAGE_SIZE,
         "dynamic_data": "", "sort_by": "_ASC", "specials": 1, "category1": 998,
         "infinite": 1, "cc": cfg["country"].lower(), "l": "english",
-        "ignore_preferences": 1}, retries=1)
+        "ignore_preferences": 1, **({"maxprice": "free"} if free_only else {})}, retries=1)
     if not isinstance(result, dict) or not result.get("success") or not isinstance(result.get("results_html"), str):
         raise NetworkError("Steam Search thay đổi định dạng")
     total = result.get("total_count")
@@ -217,3 +217,18 @@ def steam_search_scan(cfg, wishlist, state):
     result = [replace(o, wishlist=wishlist_match(o, wishlist, cfg["min_discount"])) for o in unique.values()]
     print(f"Steam Search: {visited} trang, {raw_rows} dòng, {len(result)} game có giá VND; tổng nguồn {total:,}; trang tiếp theo {cursor+1}.")
     return result, warnings
+
+
+def steam_free_scan(cfg):
+    """A separate cheap query for discounted-to-zero games, not permanent F2P."""
+    offers, warnings = [], []
+    for page in range(cfg.get("steam_free_pages", 2)):
+        try:
+            found, total, _ = fetch_page(page, cfg, free_only=True)
+            offers.extend(o for o in found if o.kind == "zero")
+            if (page + 1) * PAGE_SIZE >= total:
+                break
+        except (NetworkError, ValueError, TypeError, AttributeError):
+            warnings.append("Steam Search miễn phí lỗi; giữ nguồn GamerPower và quét thường.")
+            break
+    return offers, warnings

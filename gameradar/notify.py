@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from urllib.parse import urlparse
-from .core import Offer, display_time, key_for, money, safe_url
+from .core import Offer, display_time, key_for, money, safe_url, utcnow, store_key
 from .http import request, NetworkError
 from .smart import deal_score, score_label, steamdb_url
 
@@ -17,6 +17,9 @@ def render(offer: Offer, tz, reminder=False, *, smart=True):
     lines = [label, offer.title[:180], f"🎮 Cửa hàng: {offer.store}"]
     if offer.kind == "giveaway":
         lines.append("💸 Miễn phí theo nguồn; kiểm tra điều kiện nhận.")
+        if offer.regular is not None and offer.regular > 0 and offer.currency:
+            lines.append("💰 Giá gốc: " + money(offer.regular, offer.currency))
+        lines.append("🌏 Khu vực theo dõi: Việt Nam")
     elif offer.kind == "weekend":
         lines.append("💸 Miễn phí trong thời gian sự kiện; không giữ vĩnh viễn.")
     else:
@@ -40,13 +43,20 @@ def render(offer: Offer, tz, reminder=False, *, smart=True):
     if offer.review_percent is not None and offer.review_count is not None:
         lines.append(f"👍 {offer.review_percent}% tích cực • {offer.review_count:,} đánh giá Steam".replace(",", "."))
     if offer.aaa:
-        lines.append("🎯 Trong danh sách AAA do bạn cấu hình")
+        lines.append("🎯 Trong danh sách game hot/AAA chọn lọc")
     if offer.wishlist:
         lines.append("⭐ Có trong Wishlist – đạt điều kiện theo dõi.")
     if offer.expiry:
         lines.append("🕓 Hết hạn: " + display_time(offer.expiry, tz) + f" ({tz})")
+        if offer.kind in {"giveaway","zero","weekend"}:
+            minutes=max(0,int((offer.expiry-utcnow()).total_seconds()//60))
+            days,remainder=divmod(minutes,1440)
+            hours,mins=divmod(remainder,60)
+            lines.append(f"⏳ Còn lại: {days} ngày {hours} giờ {mins} phút")
     elif offer.expiry_raw:
         lines.append("🕓 Hạn theo nguồn: " + offer.expiry_raw[:100] + " (múi giờ chưa xác định)")
+    elif offer.kind in {"giveaway","zero","weekend"}:
+        lines.append("🕓 Hết hạn: nguồn chưa công bố giờ chính xác; mở trang game để kiểm tra.")
     if offer.note:
         lines.append(offer.note[:400])
     lines.append(f"Nguồn: {offer.source}")
@@ -54,8 +64,8 @@ def render(offer: Offer, tz, reminder=False, *, smart=True):
 
 def short_sale(o: Offer, smart=True):
     score = deal_score(o) if smart else None
-    flags = (" ⭐ Wishlist" if o.wishlist else "") + (" 🏆 Giá thấp" if o.is_low or o.observed_low is not None else "")
-    detail = f"-{o.discount}% • {money(o.price, o.currency)}" if o.discount else money(o.price, o.currency)
+    flags = (" ⭐ Wishlist" if o.wishlist else "") + (" 🏆 Giá thấp" if o.is_low or o.observed_low is not None else "") + (" 🎯 Hot/AAA" if o.aaa else "")
+    detail = (f"-{o.discount}% • {money(o.price, o.currency)}" if o.discount else money(o.price, o.currency)) + f" • {o.store}"
     if score is not None:
         detail += f" • {score}/100"
     if o.review_percent is not None:
@@ -122,7 +132,7 @@ class Destination:
 
     def _buttons(self, offer, idx=None):
         prefix = f"{idx}. " if idx is not None else ""
-        row = [{"text": prefix + "🎮 Mở Steam" if steamdb_url(offer) else prefix + "🎮 Mở ưu đãi",
+        row = [{"text": prefix + ("🎮 Mở Steam" if store_key(offer.store)=="steam" else "🎮 Mở Epic" if store_key(offer.store)=="epic" else "🎮 Mở ưu đãi"),
                 "url": offer.url}]
         if self.steamdb_links and (link := steamdb_url(offer)):
             row.append({"text": prefix + "SteamDB", "url": link})

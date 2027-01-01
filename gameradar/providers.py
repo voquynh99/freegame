@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from decimal import Decimal
 from html import unescape
+from urllib.parse import urlparse
 import re
 import time
 
@@ -58,11 +59,14 @@ def giveaway_from_gp(row, cfg):
     url = safe_url(row.get("open_giveaway_url")) or safe_url(row.get("gamerpower_url"))
     if not url or row.get("id") is None:
         return None
+    parsed=urlparse(url)
+    app=re.match(r"/app/(\d+)(?:/|$)",parsed.path) if parsed.hostname=="store.steampowered.com" else None
     return Offer(
         uid=f"gp:{row['id']}", title=title, store=" / ".join(supported), kind=kind,
         source="GamerPower", source_url=safe_url(row.get("gamerpower_url")) or GP,
         url=url, image=safe_url(row.get("image")) or safe_url(row.get("thumbnail")),
         expiry=expiry, expiry_raw=expiry_text if not expiry and expiry_text.upper() != "N/A" else "",
+        appid=int(app[1]) if app else None,
         note=("Chỉ chơi trong thời gian ưu đãi; không sở hữu vĩnh viễn." if kind == "weekend" else
               "Quà tặng theo nguồn; hãy kiểm tra điều kiện nhận, khu vực và số key còn lại.")
     )
@@ -259,9 +263,9 @@ def steam_weekend(html, offer):
     return replace(offer, kind="weekend", price=None, regular=None, currency="", discount=0, low=None,
                    low_scope="", note="Steam hiển thị nút chơi miễn phí có thời hạn; mở trang game để xem giờ kết thúc.")
 
-def steam_scan(cfg, wishlist, check_featured=True):
+def steam_scan(cfg, wishlist, check_featured=True, extra_ids=()):
     warnings = []
-    ids = [item["steam_appid"] for item in wishlist if item.get("steam_appid")]
+    ids = [item["steam_appid"] for item in wishlist if item.get("steam_appid")] + list(extra_ids)
     if check_featured:
         try:
             result = request(STEAM + "/api/featuredcategories", params={"cc": cfg["country"].lower(), "l": "english"}, retries=1)
@@ -288,7 +292,11 @@ def steam_scan(cfg, wishlist, check_featured=True):
                         page = request(offer.url, params={"cc": cfg["country"].lower(), "l": "english"}, as_json=False, retries=0)
                         trial = steam_weekend(page, offer)
                         if trial:
-                            offers.append(trial)
+                            if cfg.get("focus_mode"):
+                                from .freebies import detail_deadline
+                                trial = detail_deadline(page, trial)
+                            if trial:
+                                offers.append(trial)
                     except NetworkError:
                         warnings.append(f"Không kiểm tra được Free Weekend Steam app {appid}.")
             failure_count = 0
