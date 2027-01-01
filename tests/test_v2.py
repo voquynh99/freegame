@@ -30,7 +30,7 @@ def row(appid=101, title="Example &amp; Game", final="100.000₫", regular="500.
 
 class V2Tests(TestCase):
     def setUp(self):
-        self.cfg = apply_v2_defaults(read_json(ROOT / "config.json"))
+        self.cfg = apply_v2_defaults(read_json(ROOT / "tests/fixtures/config.json"))
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.state = State(Path(self.tmp.name) / "state.json")

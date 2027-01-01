@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class GameRadarTests(TestCase):
     def setUp(self):
-        self.cfg = read_json(ROOT / "config.json")
+        self.cfg = read_json(ROOT / "tests/fixtures/config.json")
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.state = State(Path(self.tmp.name) / "state.json")
@@ -42,7 +42,7 @@ class GameRadarTests(TestCase):
                 "open_giveaway_url": "https://www.gamerpower.com/open/example", "gamerpower_url": "https://www.gamerpower.com/example"}
 
     def test_config(self):
-        self.assertEqual(validate_config(self.cfg, read_json(ROOT / "wishlist.json"))["country"], "VN")
+        self.assertEqual(validate_config(self.cfg, read_json(ROOT / "tests/fixtures/wishlist.json"))["country"], "VN")
 
     def test_epic_shop_name(self):
         self.assertEqual(store_key("Epic Game Store"), store_key("Epic Games Store"))

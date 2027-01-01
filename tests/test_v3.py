@@ -28,7 +28,7 @@ def game(id=101,price=100000,discount=80,**kwargs):
 
 class V3Tests(TestCase):
     def setUp(self):
-        self.cfg=apply_v3_defaults(read_json(ROOT/"config.json"))
+        self.cfg=apply_v3_defaults(read_json(ROOT/"tests/fixtures/config.json"))
         self.tmp=TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.state=State(Path(self.tmp.name)/"state.json")
@@ -39,7 +39,7 @@ class V3Tests(TestCase):
         self.ch.kinds={"sale","giveaway","zero","weekend"}
 
     def test_migration_and_validation(self):
-        cfg=validate_config(read_json(ROOT/"config.json"),read_json(ROOT/"wishlist.json"))
+        cfg=validate_config(read_json(ROOT/"tests/fixtures/config.json"),read_json(ROOT/"tests/fixtures/wishlist.json"))
         self.assertEqual((cfg["steam_search_pages"],cfg["sale_batch_size"],cfg["daily_top_hour"]),(20,5,20))
         self.assertEqual(cfg["min_discount"],50)
         with self.assertRaises(ValueError):
