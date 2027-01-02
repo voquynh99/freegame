@@ -102,42 +102,6 @@ def get_money(obj):
     return (amount, currency) if re.fullmatch(r"[A-Z]{3}", currency) else (None, "")
 
 @dataclass(frozen=True)
-class PriceQuote:
-    store: str
-    title: str
-    price: Decimal
-    currency: str
-    discount: int
-    url: str
-    signature: str
-    expiry: datetime | None = None
-
-@dataclass(frozen=True)
-class PriceComparison:
-    steam: PriceQuote
-    epic: PriceQuote
-
-    @property
-    def winner(self):
-        if self.steam.currency != self.epic.currency:
-            return None
-        if self.steam.price == self.epic.price:
-            return "tie"
-        return "steam" if self.steam.price < self.epic.price else "epic"
-
-    @property
-    def savings(self):
-        if self.winner is None:
-            return None
-        return abs(self.steam.price-self.epic.price)
-
-    @property
-    def signature(self):
-        # Stable regardless of which store triggered the sale. A price change
-        # on either store is a new comparison; expiry timestamps are ignored.
-        return key_for("compare-v1",self.steam.signature,self.epic.signature)
-
-@dataclass(frozen=True)
 class Offer:
     uid: str
     title: str
@@ -162,8 +126,6 @@ class Offer:
     review_count: int | None = None
     aaa: bool = False
     observed_low: Decimal | None = None
-    comparison: PriceComparison | None = None
-    comparison_checked: bool = False
 
     @property
     def is_low(self):

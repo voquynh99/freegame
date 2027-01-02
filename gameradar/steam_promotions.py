@@ -64,7 +64,8 @@ def steam_browse_promotions(offers,cfg):
     # Prioritize existing free candidates, then popular discounted games to
     # catch weekend trials and free-to-keep promotions missed in other feeds.
     candidates={}
-    ordered=sorted((o for o in offers if store_key(o.store)=="steam" and o.appid),
+    ordered=sorted((o for o in offers if store_key(o.store)=="steam" and o.appid
+                   and (not cfg.get("simple_mode") or o.kind in {"giveaway","zero"})),
                    key=lambda o:(o.kind=="sale",-(o.review_count or 0),-o.discount))
     for o in ordered:
         candidates.setdefault(o.appid,o)
@@ -84,7 +85,8 @@ def steam_browse_promotions(offers,cfg):
             try:
                 appid=int(row.get("appid",0))
                 if appid in candidates:
-                    result.extend(offers_from_browse(row,candidates[appid]))
+                    result.extend(o for o in offers_from_browse(row,candidates[appid])
+                                  if not cfg.get("simple_mode") or o.kind != "weekend")
             except (ValueError,TypeError,AttributeError):
                 continue
         return result,[]

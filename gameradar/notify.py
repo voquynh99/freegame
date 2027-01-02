@@ -10,33 +10,12 @@ LABEL = {"giveaway": "🎁 GAME TẶNG MIỄN PHÍ", "weekend": "⏳ CHƠI THỬ
          "sale": "🔥 GAME GIẢM GIÁ", "zero": "🎁 GIẢM 100% – KIỂM TRA QUYỀN NHẬN"}
 COLORS = {"giveaway": 0x24BE82, "weekend": 0xF5AE38, "sale": 0x5865F2, "zero": 0x22A8A2}
 
-def quote_text(q):
-    return money(q.price, q.currency) + (f" (-{q.discount}%)" if q.discount else " (giá thường)")
-
-def comparison_result(pair):
-    if pair.winner is None:
-        return "⚠️ Khác tiền tệ, chưa thể so sánh trực tiếp."
-    if pair.winner == "tie":
-        return "🤝 Hai store cùng giá."
-    shop = "Steam" if pair.winner == "steam" else "Epic Games"
-    return f"🏆 {shop} rẻ hơn {money(pair.savings, pair.steam.currency)}"
-
 def render(offer: Offer, tz, reminder=False, *, smart=True):
-    label = "🔥 SO SÁNH GIÁ GAME" if offer.comparison and offer.kind == "sale" else LABEL[offer.kind]
+    label = LABEL[offer.kind]
     if reminder:
         label = "⏰ SẮP HẾT HẠN • " + label
     lines = [label, offer.title[:180], f"🎮 Cửa hàng: {offer.store}"]
-    if offer.comparison and offer.kind == "sale":
-        pair = offer.comparison
-        lines = [label, offer.title[:180],
-                 "🔵 Steam: " + quote_text(pair.steam),
-                 "⚫ Epic Games: " + quote_text(pair.epic),
-                 comparison_result(pair)]
-        for name, quote in (("Steam", pair.steam), ("Epic Games", pair.epic)):
-            if quote.discount and quote.expiry:
-                lines.append(f"🕓 Hạn {name}: {display_time(quote.expiry, tz)} ({tz})")
-        lines.append("🌏 Khu vực yêu cầu: Việt Nam")
-    elif offer.kind == "giveaway":
+    if offer.kind == "giveaway":
         lines.append("💸 Miễn phí theo nguồn; kiểm tra điều kiện nhận.")
         if offer.regular is not None and offer.regular > 0 and offer.currency:
             lines.append("💰 Giá gốc: " + money(offer.regular, offer.currency))
@@ -53,9 +32,6 @@ def render(offer: Offer, tz, reminder=False, *, smart=True):
             lines.append("⚠️ Tiền tệ gốc của cửa hàng – không phải VND.")
         else:
             lines.append("🌏 Khu vực yêu cầu: Việt Nam")
-    if offer.kind == "sale" and offer.comparison_checked and not offer.comparison:
-        other = "Epic Games" if store_key(offer.store) == "steam" else "Steam"
-        lines.append(f"🔎 Chưa xác minh giá cùng phiên bản tại {other}.")
     if smart and (score := deal_score(offer)) is not None:
         bar = "█" * (score // 10) + "░" * (10 - score // 10)
         lines.append(f"🎯 Điểm ưu đãi: {score}/100 • {score_label(score)}")
@@ -70,31 +46,26 @@ def render(offer: Offer, tz, reminder=False, *, smart=True):
         lines.append("🎯 Trong danh sách game hot/AAA chọn lọc")
     if offer.wishlist:
         lines.append("⭐ Có trong Wishlist – đạt điều kiện theo dõi.")
-    if offer.expiry and not offer.comparison:
+    if offer.expiry:
         lines.append("🕓 Hết hạn: " + display_time(offer.expiry, tz) + f" ({tz})")
         if offer.kind in {"giveaway","zero","weekend"}:
             minutes=max(0,int((offer.expiry-utcnow()).total_seconds()//60))
             days,remainder=divmod(minutes,1440)
             hours,mins=divmod(remainder,60)
             lines.append(f"⏳ Còn lại: {days} ngày {hours} giờ {mins} phút")
-    elif offer.expiry_raw and not offer.comparison:
+    elif offer.expiry_raw:
         lines.append("🕓 Hạn theo nguồn: " + offer.expiry_raw[:100] + " (múi giờ chưa xác định)")
     elif offer.kind in {"giveaway","zero","weekend"}:
         lines.append("🕓 Hết hạn: nguồn chưa công bố giờ chính xác; mở trang game để kiểm tra.")
     if offer.note:
         lines.append(offer.note[:400])
-    lines.append("Nguồn giá: Steam Store và Epic Games Store" if offer.comparison else f"Nguồn: {offer.source}")
+    lines.append(f"Nguồn: {offer.source}")
     return lines
 
 def short_sale(o: Offer, smart=True):
     score = deal_score(o) if smart else None
     flags = (" ⭐ Wishlist" if o.wishlist else "") + (" 🏆 Giá thấp" if o.is_low or o.observed_low is not None else "") + (" 🎯 Hot/AAA" if o.aaa else "")
     detail = (f"-{o.discount}% • {money(o.price, o.currency)}" if o.discount else money(o.price, o.currency)) + f" • {o.store}"
-    if o.comparison:
-        pair = o.comparison
-        detail = "Steam: " + quote_text(pair.steam) + " | Epic: " + quote_text(pair.epic) + "\n" + comparison_result(pair)
-    elif o.comparison_checked:
-        detail += " • Chưa xác minh store còn lại"
     if score is not None:
         detail += f" • {score}/100"
     if o.review_percent is not None:
@@ -163,17 +134,12 @@ class Destination:
         prefix = f"{idx}. " if idx is not None else ""
         row = [{"text": prefix + ("🎮 Mở Steam" if store_key(offer.store)=="steam" else "🎮 Mở Epic" if store_key(offer.store)=="epic" else "🎮 Mở ưu đãi"),
                 "url": offer.url}]
-        if offer.comparison:
-            row = [{"text": prefix + "🔵 Steam", "url": offer.comparison.steam.url},
-                   {"text": prefix + "⚫ Epic", "url": offer.comparison.epic.url}]
         if self.steamdb_links and (link := steamdb_url(offer)):
             row.append({"text": prefix + "SteamDB", "url": link})
         return row
 
     def _links(self, offer):
         result = f"[Mở ưu đãi](<{offer.url}>)"
-        if offer.comparison:
-            result = f"[Mở Steam](<{offer.comparison.steam.url}>) • [Mở Epic](<{offer.comparison.epic.url}>)"
         if self.steamdb_links and (link := steamdb_url(offer)):
             result += f" • [SteamDB](<{link}>)"
         return result

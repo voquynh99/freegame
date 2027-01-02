@@ -197,3 +197,16 @@ def rotate_aaa(cfg, state):
     cursor %= len(ids)
     state.data["aaa_cursor"] = (cursor + count) % len(ids)
     return [ids[(cursor+i) % len(ids)] for i in range(count)]
+
+
+def apply_v6_defaults(cfg):
+    """Two stores, two alert types, one game per message. Old config cannot
+    accidentally enable the removed cross-store matching or batch alerts."""
+    base = apply_v4_defaults(cfg)
+    for key in ("price_compare", "compare_lookup_limit", "compare_seconds"):
+        base.pop(key, None)
+    base.update(simple_mode=True, epic_sale_scope="hot",
+                notify_free=True, notify_sales=True, notify_weekend=False,
+                notify_history_low=False, smart_deals=False, steamdb_links=False,
+                daily_top_enabled=False, sale_batch_size=1)
+    return base

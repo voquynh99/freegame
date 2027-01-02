@@ -24,7 +24,7 @@ def slug_for(row):
                 return slug
     return ""
 
-def epic_offer(row, cfg, now=None, *, catalog=False, allow_regular=False):
+def epic_offer(row, cfg, now=None, *, catalog=False):
     now = now or utcnow()
     allowed={"BASE_GAME","EDITION"} if catalog else {"BASE_GAME"}
     if not isinstance(row,dict) or row.get("offerType") not in allowed:
@@ -41,7 +41,7 @@ def epic_offer(row, cfg, now=None, *, catalog=False, allow_regular=False):
     decimals = (price_data.get("currencyInfo") or {}).get("decimals")
     if type(decimals) is not int or not 0 <= decimals <= 4:
         return None
-    if original is None or final is None or original <= 0 or not 0 <= final <= original or (final == original and not allow_regular):
+    if original is None or final is None or original <= 0 or not 0 <= final < original:
         return None
     promos = (row.get("promotions") or {}).get("promotionalOffers") or []
     active = []
